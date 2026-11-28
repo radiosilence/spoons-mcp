@@ -121,6 +121,8 @@ export interface Basket {
   /** How many results have put something on screen, and the card showing the newest. */
   shown: number;
   shownBy: number;
+  /** Which lifetime of this ordering those numbers are from: a restart or a fresh start begins a new one. */
+  epoch: string | null;
   table: number | null;
   count: number;
   ready: boolean;

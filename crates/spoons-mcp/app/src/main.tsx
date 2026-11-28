@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useEffect } from "preact/hooks";
 import { app, applyHost, setSession } from "./bridge";
-import { back, compactByDefault, decide, fold, get, set, useStore, watchBasket } from "./store";
+import { back, checkOut, compactByDefault, decide, fold, get, set, useStore, watchBasket } from "./store";
 import "./styles.css";
 import type { Hints, View } from "./types";
 import { Icon } from "./ui";
@@ -33,7 +33,7 @@ app.ontoolresult = (result) => {
   // A card already on screen took this result over: this frame draws nothing.
   if (s.shown != null && s.shownBy != null && s.shownBy !== s.shown) return fold();
   const seq = s.shown ?? null;
-  set({ view, hints, compact: compactByDefault(view, hints), history: [], seq, adopted: seq });
+  set({ view, hints, compact: compactByDefault(view, hints), history: [], seq, adopted: seq, epoch: s.session ?? null });
   // A result that arrives after a newer card went up folds (or holds) before it's ever drawn.
   decide();
 };
@@ -50,6 +50,7 @@ function Root() {
       void watchBasket(stop.signal);
     }, console.error);
     app.onteardown = async () => {
+      checkOut();
       stop.abort();
       return {};
     };

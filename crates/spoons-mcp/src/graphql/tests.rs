@@ -844,6 +844,12 @@ async fn a_tool_result_carries_the_screen_for_the_app() {
 #[tokio::test]
 async fn the_app_reaches_its_conversations_basket_and_no_one_elses() {
     let h = harness().await;
+    // Without an address the basket is the MCP session's, and the app names it to reach it from a session of its
+    // own. (With one, it's the person's: see `a_basket_is_the_persons_across_sessions_and_no_one_elses`.)
+    let anon = || Caller {
+        email: None,
+        card: Ok(None),
+    };
     let call = |query: &str, session: Option<&str>| -> crate::mcp::GraphqlRequest {
         serde_json::from_value(
             json!({ "query": query, "ui": { "view": "NONE", "session": session } }),
@@ -851,7 +857,7 @@ async fn the_app_reaches_its_conversations_basket_and_no_one_elses() {
         .unwrap()
     };
     let add = format!("mutation {{ basketAdd(pub: 254, productId: \"{ABBOT}\") {{ success }} }}");
-    let model = h.spoons.run_tool(caller(), &call(&add, None)).await;
+    let model = h.spoons.run_tool(anon(), &call(&add, None)).await;
     let session = model.structured_content.unwrap()["session"]
         .as_str()
         .unwrap()
@@ -859,7 +865,7 @@ async fn the_app_reaches_its_conversations_basket_and_no_one_elses() {
     // The host gave the app a session of its own; naming the conversation's reaches its basket.
     let app = h.spoons.for_new_session();
     let seen = app
-        .run_tool(caller(), &call("{ basket { count } }", Some(&session)))
+        .run_tool(anon(), &call("{ basket { count } }", Some(&session)))
         .await;
     assert_eq!(
         seen.structured_content.as_ref().unwrap()["view"],
@@ -946,7 +952,7 @@ async fn each_card_the_model_puts_up_is_the_newest_and_wakes_the_older_ones() {
 }
 
 /// A card on screen takes the model's next result over, so one app moves on with the order; a call's own card
-/// takes it only when no card has checked in lately.
+/// takes it when no card is on screen, or the one that was has left or is from another lifetime.
 #[tokio::test]
 async fn a_card_on_screen_takes_the_next_result_over() {
     let h = harness().await;
@@ -954,6 +960,14 @@ async fn a_card_on_screen_takes_the_next_result_over() {
         serde_json::from_value(json!({ "query": query, "ui": ui })).unwrap()
     };
     let structured = |r: &rmcp::model::CallToolResult| r.structured_content.clone().unwrap();
+    let card = |vars: Value| -> crate::mcp::GraphqlRequest {
+        serde_json::from_value(json!({
+            "query": "query($c: Int!, $of: ID!, $away: Boolean! = false) { basket(card: $c, cardOf: $of, away: $away) { epoch } }",
+            "variables": vars.to_string(),
+            "ui": { "view": "NONE" },
+        }))
+        .unwrap()
+    };
     // An empty basket costs nothing, not "-0.00".
     let empty = h
         .run("{ basket { menuTotal { formatted } } }", json!({}))
@@ -973,27 +987,32 @@ async fn a_card_on_screen_takes_the_next_result_over() {
         1,
         "nothing on screen: the call's own card shows it"
     );
+    let epoch = structured(&menu)["session"].as_str().unwrap().to_owned();
 
-    // That card, on screen, checks in; the next result is handed to it.
-    let app = json!({ "view": "NONE" });
-    h.spoons
-        .run_tool(caller(), &call("{ basket { version } }", app.clone()))
+    // A number from another lifetime counts for nothing.
+    let stale = h
+        .spoons
+        .run_tool(caller(), &card(json!({ "c": 1, "of": "gone" })))
         .await;
-    let check_in = call(
-        "{ basket(changedFrom: 0, waitSecs: 0, card: 1) { version } }",
-        app.clone(),
-    );
-    h.spoons.run_tool(caller(), &check_in).await;
+    assert_eq!(answer(&stale)["data"]["basket"]["epoch"], epoch.as_str());
     let add = format!(
         "mutation {{ basketAdd(pub: 254, table: 4, productId: \"{ABBOT}\") {{ success }} }}"
     );
+    let own = h.spoons.run_tool(caller(), &call(&add, json!(null))).await;
+    assert_eq!(structured(&own)["shownBy"], 2);
+
+    // The menu's card, on screen, checks in: the next result is handed to it.
+    h.spoons
+        .run_tool(caller(), &card(json!({ "c": 1, "of": epoch })))
+        .await;
     let added = h.spoons.run_tool(caller(), &call(&add, json!(null))).await;
-    assert_eq!(structured(&added)["shown"], 2);
+    assert_eq!(structured(&added)["shown"], 3);
     assert_eq!(
         structured(&added)["shownBy"],
         1,
         "the card on screen takes it"
     );
+    let app = json!({ "view": "NONE" });
     let seen = h
         .spoons
         .run_tool(
@@ -1003,8 +1022,18 @@ async fn a_card_on_screen_takes_the_next_result_over() {
         .await;
     assert_eq!(
         answer(&seen)["data"]["basket"],
-        json!({ "shown": 2, "shownBy": 1, "shownView": { "view": structured(&added)["view"], "ui": structured(&added)["ui"] } })
+        json!({ "shown": 3, "shownBy": 1, "shownView": { "view": structured(&added)["view"], "ui": structured(&added)["ui"] } })
     );
+
+    // Once it has left the screen, the next result gets a card of its own.
+    h.spoons
+        .run_tool(
+            caller(),
+            &card(json!({ "c": 1, "of": epoch, "away": true })),
+        )
+        .await;
+    let again = h.spoons.run_tool(caller(), &call(&add, json!(null))).await;
+    assert_eq!(structured(&again)["shownBy"], 4);
 }
 
 #[tokio::test]

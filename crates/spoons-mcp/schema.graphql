@@ -60,6 +60,10 @@ type Basket {
 	"""
 	shown: Int!
 	"""
+	For the app: which lifetime of this ordering the card numbers are from. Not for the model.
+	"""
+	epoch: ID
+	"""
 	For the app: the card showing the newest result. Not for the model.
 	"""
 	shownBy: Int!
@@ -1117,7 +1121,15 @@ type QueryRoot {
 		"""
 		For the app: with `card`, take only results about this quote.
 		"""
-		cardQuote: ID
+		cardQuote: ID,
+		"""
+		For the app: with `card`, the `epoch` its number is from; any other is ignored.
+		"""
+		cardOf: ID,
+		"""
+		For the app: with `card`, it has left the screen and takes nothing more.
+		"""
+		away: Boolean! = false
 	): Basket!
 	"""
 	A quote by id. Free: quotes are kept by this server.

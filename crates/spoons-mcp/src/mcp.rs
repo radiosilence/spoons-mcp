@@ -152,7 +152,8 @@ impl Spoons {
         }
     }
 
-    /// The same server for a new MCP session: shared service, a basket of its own.
+    /// The same server for a new MCP session: shared service, and a basket of its own for callers without an
+    /// address (with one, the basket is the person's).
     pub fn for_new_session(&self) -> Self {
         Self {
             session: Arc::default(),

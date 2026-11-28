@@ -275,6 +275,14 @@ impl Session {
         }
     }
 
+    /// A card that has left the screen, folded or gone: it takes nothing more.
+    pub fn check_out(&self, card: u64) {
+        let mut live = self.live.lock().unwrap();
+        if live.as_ref().is_some_and(|l| l.card == card) {
+            *live = None;
+        }
+    }
+
     pub fn shown(&self) -> Shown {
         self.shown.borrow().clone()
     }
