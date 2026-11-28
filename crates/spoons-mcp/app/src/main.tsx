@@ -36,7 +36,7 @@ app.ontoolresult = (result) => {
   // A card already folded stays folded, whatever a host that kept it sends later.
   if (get().gone) return;
   if (!view) return fold();
-  set({ view, hints, compact: compactByDefault(view, hints), history: [], seq: s.shown ?? null, quoteStatus: null });
+  set({ view, hints, compact: compactByDefault(view, hints), history: [], seq: s.shown ?? null });
   // A result that arrives after a newer card went up folds (or holds) before it's ever drawn.
   decide();
 };

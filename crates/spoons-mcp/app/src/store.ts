@@ -24,6 +24,8 @@ export interface State {
   held: boolean;
   /** The status of the quote this card shows, once it has loaded. */
   quoteStatus: { id: string; status: OrderStatus } | null;
+  /** The quote this card is the receipt of, once paying it has started: kept whatever screen the card moves to. */
+  receipt: string | null;
   /** The newest card in the conversation, and the newest about this card's quote, as last heard. */
   latest: { shown: number; shownFor: number; quote: string } | null;
 }
@@ -40,6 +42,7 @@ let state: State = {
   gone: false,
   held: false,
   quoteStatus: null,
+  receipt: null,
   latest: null,
 };
 
@@ -192,6 +195,8 @@ export async function payNow(q: Quote): Promise<PayLike | null> {
       toast(preview.error ?? "Couldn’t start paying.", "bad");
       return preview;
     }
+    // The tap makes this card the round's receipt, even if a newer card lands before the payment answers.
+    if (!state.receipt) set({ receipt: q.id });
     const { pay } = await gql<{ pay: PayLike }>(Q.PAY_CONFIRM, { id: q.id, token: preview.confirmationToken });
     if (pay.question) {
       void say(`About quote ${q.id}: ${pay.question}`);
@@ -220,13 +225,18 @@ export async function payNow(q: Quote): Promise<PayLike | null> {
 export function noteQuote(id: string, status: OrderStatus) {
   const was = state.quoteStatus;
   if (was?.id === id && was.status === status) return;
-  set({ quoteStatus: { id, status } });
+  set({ quoteStatus: { id, status }, ...(status !== "NOT_STARTED" && !state.receipt ? { receipt: id } : {}) });
   decide();
 }
 
 /** The quote the card is about, if it shows one. */
 function cardQuote(view: View | null): string | null {
   return view && (view.screen === "quote" || view.screen === "order") ? view.quoteId : null;
+}
+
+/** The quote whose newest card decides this one's fate: its receipt's, or else the one it shows. */
+function watched(): string | null {
+  return state.receipt ?? cardQuote(state.view);
 }
 
 /** Folds this card away for good: nothing to show, or a newer card has taken over. The host is asked to remove it,
@@ -242,7 +252,7 @@ export function fold() {
  * unless it's the receipt of a round no newer card is about. Run whenever any of that changes, and before a result
  * is first drawn, so a card that's already been overtaken never shows. */
 export function decide() {
-  const { seq, gone, view, latest, quoteStatus } = state;
+  const { seq, gone, latest, quoteStatus, receipt } = state;
   // Not yet heard whether a newer card is up (a result replayed as the chat loads): hold rather than flash.
   if (!gone && seq != null && !latest) {
     if (!state.held) set({ held: true });
@@ -252,17 +262,24 @@ export function decide() {
     if (state.held) set({ held: false });
     return;
   }
-  const quote = cardQuote(view);
+  const quote = watched();
   if (quote) {
-    const status = quoteStatus?.id === quote ? quoteStatus.status : null;
-    // Is it a receipt? Not known until the quote has loaded, nor what's newest about it until asked: hold till then.
-    if (status == null || latest.quote !== quote) {
+    // What's newest about this quote isn't known until asked: hold till then.
+    if (latest.quote !== quote) {
       if (!state.held) set({ held: true });
-      if (latest.quote !== quote) void lookNow();
+      void lookNow();
       return;
     }
-    if (status !== "NOT_STARTED" && latest.shownFor <= seq) {
+    // A receipt stays until a newer card is about its own round.
+    if (receipt) {
+      if (latest.shownFor > seq) return fold();
       if (state.held) set({ held: false });
+      return;
+    }
+    // Is it a receipt? Not known until the quote has loaded: hold till then. (A quote that won't load counts as
+    // unpaid, so it folds.)
+    if (quoteStatus?.id !== quote) {
+      if (!state.held) set({ held: true });
       return;
     }
   }
@@ -290,7 +307,7 @@ export async function watchBasket(signal: AbortSignal) {
   let checked = 0;
   const look = async () => {
     checked = Date.now();
-    const q = cardQuote(state.view) ?? "";
+    const q = watched() ?? "";
     const { basket } = await gql<{ basket: Basket & { shownFor: number } }>(Q.BASKET, { q });
     newBasket(basket);
     heard(basket, q);
@@ -315,7 +332,7 @@ export async function watchBasket(signal: AbortSignal) {
     const asked = Date.now();
     const had = state.basket?.version ?? 0;
     const shown = state.latest?.shown ?? state.seq ?? 0;
-    const q = cardQuote(state.view) ?? "";
+    const q = watched() ?? "";
     try {
       const { basket } = await gql<{ basket: Basket & { shownFor: number } }>(Q.BASKET_WAIT, { v: had, shown, q });
       checked = Date.now();

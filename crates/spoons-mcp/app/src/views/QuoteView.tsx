@@ -81,7 +81,9 @@ export function QuoteView({
   const known = order?.status ?? result?.status ?? quote?.status;
   useEffect(() => {
     if (quoteId && known) noteQuote(quoteId, known);
-  }, [quoteId, known]);
+    // One that won't load is no receipt.
+    else if (quoteId && error) noteQuote(quoteId, "NOT_STARTED");
+  }, [quoteId, known, error]);
 
   if (!quoteId) return <p class="error">There’s no quote to show.</p>;
   if (error) return <p class="error">{error}</p>;
