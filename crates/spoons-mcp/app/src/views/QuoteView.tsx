@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { gql, openLink } from "../bridge";
 import * as Q from "../queries";
-import { payNow } from "../store";
+import { noteQuote, payNow } from "../store";
 import type { Order, OrderStatus, PayLike, Quote } from "../types";
 import { Icon, Pouring } from "../ui";
 
@@ -77,6 +77,15 @@ export function QuoteView({
     };
   }, [quoteId, started]);
 
+  // Whether this card is a round's receipt (paying has started) decides whether a newer card folds it.
+  const known = order?.status ?? result?.status ?? quote?.status;
+  useEffect(() => {
+    if (quoteId && known) noteQuote(quoteId, known);
+    // One that won't load is no receipt.
+    else if (quoteId && error) noteQuote(quoteId, "NOT_STARTED");
+  }, [quoteId, known, error]);
+
+  if (!quoteId) return <p class="error">There’s no quote to show.</p>;
   if (error) return <p class="error">{error}</p>;
   if (!quote) return <Pouring label="Asking the till…" />;
 

@@ -116,6 +116,15 @@ pub struct Session {
     pub id: String,
     state: Mutex<State>,
     version: watch::Sender<u64>,
+    /// The latest card the model's calls put on screen, so older cards for the same round can fold away.
+    shown: watch::Sender<Shown>,
+}
+
+/// The cards results have put up: a count that goes up with each one, and the newest card about each quote.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    pub seq: u64,
+    pub quotes: HashMap<String, u64>,
 }
 
 impl Default for Session {
@@ -124,6 +133,7 @@ impl Default for Session {
             id: uuid::Uuid::new_v4().simple().to_string(),
             state: Mutex::default(),
             version: watch::channel(0).0,
+            shown: watch::channel(Shown::default()).0,
         }
     }
 }
@@ -185,5 +195,27 @@ impl Session {
     /// Notified on every change, for a view that waits for one.
     pub fn watch(&self) -> watch::Receiver<u64> {
         self.version.subscribe()
+    }
+
+    /// Records that a result of the model's put a card on screen, and returns its place in line.
+    pub fn show(&self, quote: Option<String>) -> u64 {
+        let mut seq = 0;
+        self.shown.send_modify(|shown| {
+            shown.seq += 1;
+            seq = shown.seq;
+            if let Some(quote) = quote {
+                shown.quotes.insert(quote, seq);
+            }
+        });
+        seq
+    }
+
+    pub fn shown(&self) -> Shown {
+        self.shown.borrow().clone()
+    }
+
+    /// Notified on every new card.
+    pub fn watch_shown(&self) -> watch::Receiver<Shown> {
+        self.shown.subscribe()
     }
 }

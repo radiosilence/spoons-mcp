@@ -253,10 +253,17 @@ impl Spoons {
                 view["table"] = serde_json::json!(table);
             }
         }
+        // Each card the model's calls put up is the newest; the app folds older ones for the same round away, so
+        // the conversation shows one card that moves on rather than one per call.
+        let shown = view
+            .as_ref()
+            .filter(|_| !for_app)
+            .map(|v| session.show(v["quoteId"].as_str().map(str::to_owned)));
         let structured = serde_json::json!({
             "view": view,
             "ui": hints,
             "session": session.id,
+            "shown": shown,
         });
         let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
         result.structured_content = Some(structured);

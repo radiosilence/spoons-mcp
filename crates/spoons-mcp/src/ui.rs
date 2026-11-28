@@ -139,10 +139,11 @@ pub fn view(query: &str, variables: &Variables, data: &Value, hints: &Hints) -> 
                 Screen::Quote,
                 json!({ "quoteId": arg("quoteId"), "action": name, "result": result }),
             )),
-            (true, "quote") => {
-                let id = result.pointer("/quote/id").cloned().unwrap_or(Value::Null);
-                Some((Screen::Quote, json!({ "quoteId": id, "result": result })))
-            }
+            (true, "quote") => match result.pointer("/quote/id").filter(|id| id.is_string()) {
+                Some(id) => Some((Screen::Quote, json!({ "quoteId": id, "result": result }))),
+                // The till didn't price it: the basket it came from is what's worth showing.
+                None => Some((Screen::Basket, json!({ "result": result }))),
+            },
             (true, _) if name.starts_with("basket") || name == "setTable" => {
                 Some((Screen::Basket, json!({ "result": result })))
             }
@@ -230,6 +231,18 @@ mod tests {
         .unwrap();
         assert_eq!(v["screen"], "quote");
         assert_eq!(v["quoteId"], "abc");
+    }
+
+    #[test]
+    fn a_quote_the_till_refused_shows_the_basket() {
+        let v = view(
+            "mutation { quote { success error quote { id } } }",
+            &Variables::default(),
+            &json!({ "quote": { "success": false, "error": "no table", "quote": null } }),
+            &Hints::default(),
+        )
+        .unwrap();
+        assert_eq!(v["screen"], "basket");
     }
 
     #[test]

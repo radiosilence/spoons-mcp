@@ -1316,6 +1316,17 @@ impl Basket {
     async fn version(&self) -> u64 {
         self.basket.version
     }
+    /// For the app: how many cards results have put on screen. Not for the model.
+    async fn shown(&self, ctx: &Context<'_>) -> u64 {
+        ctx.data_opt::<Arc<crate::session::Session>>()
+            .map_or(0, |s| s.shown().seq)
+    }
+    /// For the app: the newest card about this quote, 0 for none. Not for the model.
+    async fn shown_for(&self, ctx: &Context<'_>, quote: ID) -> u64 {
+        ctx.data_opt::<Arc<crate::session::Session>>()
+            .and_then(|s| s.shown().quotes.get(quote.as_str()).copied())
+            .unwrap_or(0)
+    }
     /// Ready to quote: something in it, a table set, and every line on that table's menu.
     async fn ready(&self) -> bool {
         !self.basket.items.is_empty()

@@ -2,9 +2,9 @@
 // change the user makes is told to the model.
 
 import { useEffect, useState } from "preact/hooks";
-import { gql, openLink, say, tellModel } from "./bridge";
+import { app, gql, openLink, say, tellModel } from "./bridge";
 import * as Q from "./queries";
-import type { Basket, Hints, OptionPick, PayLike, Portion, Product, Quote, View } from "./types";
+import type { Basket, Hints, OptionPick, OrderStatus, PayLike, Portion, Product, Quote, View } from "./types";
 
 export interface State {
   /** What the latest tool result asked to show; `null` shows nothing. */
@@ -16,6 +16,18 @@ export interface State {
   toast: { text: string; tone: "ok" | "bad" } | null;
   /** Screens the user has moved through in the app, for the back button. */
   history: View[];
+  /** This card's place among the cards the model's results have put up, when it is one. */
+  seq: number | null;
+  /** A newer card has taken over from this one, which shows nothing more. */
+  gone: boolean;
+  /** A newer card is up, but whether this one is a receipt to keep waits on its quote's status: drawn hidden. */
+  held: boolean;
+  /** The status of the quote this card shows, once it has loaded. */
+  quoteStatus: { id: string; status: OrderStatus } | null;
+  /** The quote this card is the receipt of, once paying it has started: kept whatever screen the card moves to. */
+  receipt: string | null;
+  /** The newest card in the conversation, and the newest about this card's quote, as last heard. */
+  latest: { shown: number; shownFor: number; quote: string } | null;
 }
 
 let state: State = {
@@ -26,6 +38,12 @@ let state: State = {
   busy: false,
   toast: null,
   history: [],
+  seq: null,
+  gone: false,
+  held: false,
+  quoteStatus: null,
+  receipt: null,
+  latest: null,
 };
 
 const listeners = new Set<() => void>();
@@ -60,12 +78,14 @@ export function toast(text: string, tone: "ok" | "bad" = "ok") {
 export function go(view: View) {
   const { view: current, history } = state;
   set({ view, history: current ? [...history, current].slice(-8) : history, compact: false });
+  decide();
 }
 
 export function back() {
   const history = [...state.history];
   const previous = history.pop();
   if (previous) set({ view: previous, history });
+  decide();
 }
 
 function newBasket(basket: Basket) {
@@ -169,16 +189,29 @@ export async function quote(): Promise<Quote | null> {
  * as a question, which goes to the chat rather than being answered here. */
 export async function payNow(q: Quote): Promise<PayLike | null> {
   set({ busy: true });
+  const before = state.receipt;
+  // A payment that didn't start leaves the card what it was, unless its quote has since been seen paying.
+  const undo = () => {
+    const seen = state.quoteStatus;
+    if (state.receipt === q.id && !(seen?.id === q.id && seen.status !== "NOT_STARTED")) {
+      set({ receipt: before });
+      decide();
+    }
+  };
   try {
     const { pay: preview } = await gql<{ pay: PayLike }>(Q.PAY_PREVIEW, { id: q.id });
     if (!preview.success || !preview.confirmationToken) {
       toast(preview.error ?? "Couldn’t start paying.", "bad");
       return preview;
     }
+    // The tap makes this card the round's receipt, even if a newer card lands before the payment answers.
+    set({ receipt: q.id });
     const { pay } = await gql<{ pay: PayLike }>(Q.PAY_CONFIRM, { id: q.id, token: preview.confirmationToken });
     if (pay.question) {
+      undo();
       void say(`About quote ${q.id}: ${pay.question}`);
     } else if (!pay.success) {
+      undo();
       toast(pay.error ?? "The payment didn’t start.", "bad");
     } else if (pay.paymentPage && (pay.status === "PENDING" || pay.status === "PREPARING") && !pay.card) {
       void openLink(pay.paymentPage);
@@ -192,12 +225,86 @@ export async function payNow(q: Quote): Promise<PayLike | null> {
     );
     return pay;
   } catch (e) {
+    undo();
     toast(String((e as Error).message ?? e), "bad");
     return null;
   } finally {
     set({ busy: false });
   }
 }
+
+/** The quote this card shows, the way its card has it now. */
+export function noteQuote(id: string, status: OrderStatus) {
+  const was = state.quoteStatus;
+  if (was?.id === id && was.status === status) return;
+  // The latest round paid from this card is the one it's the receipt of.
+  set({ quoteStatus: { id, status }, ...(status !== "NOT_STARTED" ? { receipt: id } : {}) });
+  decide();
+}
+
+/** The quote the card is about, if it shows one. */
+function cardQuote(view: View | null): string | null {
+  return view && (view.screen === "quote" || view.screen === "order") ? view.quoteId : null;
+}
+
+/** The quote whose newest card decides this one's fate: its receipt's, or else the one it shows. */
+function watched(): string | null {
+  return state.receipt ?? cardQuote(state.view);
+}
+
+/** Folds this card away for good: nothing to show, or a newer card has taken over. The host is asked to remove it,
+ * and where it won't, the card is drawn at no height. */
+export function fold() {
+  if (state.gone) return;
+  set({ gone: true, view: null, toast: null });
+  void app.requestTeardown().catch(() => {});
+}
+
+/** Each of the model's results that shows something puts up a card of its own, so a round that takes a few calls
+ * (add, quote, pay, follow the order) would leave a stack of them. The newest one stands; an older one folds away,
+ * unless it's the receipt of a round no newer card is about. Run whenever any of that changes, and before a result
+ * is first drawn, so a card that's already been overtaken never shows. */
+export function decide() {
+  const { seq, gone, latest, quoteStatus, receipt } = state;
+  // Not yet heard whether a newer card is up (a result replayed as the chat loads): hold rather than flash.
+  if (!gone && seq != null && !latest) {
+    if (!state.held) set({ held: true });
+    return;
+  }
+  if (gone || seq == null || !latest || latest.shown <= seq) {
+    if (state.held) set({ held: false });
+    return;
+  }
+  const quote = watched();
+  if (quote) {
+    // What's newest about this quote isn't known until asked: hold till then.
+    if (latest.quote !== quote) {
+      if (!state.held) set({ held: true });
+      void lookNow();
+      return;
+    }
+    // A receipt stays until a newer card is about its own round.
+    if (receipt) {
+      if (latest.shownFor > seq) return fold();
+      if (state.held) set({ held: false });
+      return;
+    }
+    // Is it a receipt? Not known until the quote has loaded: hold till then. (A quote that won't load counts as
+    // unpaid, so it folds.)
+    if (quoteStatus?.id !== quote) {
+      if (!state.held) set({ held: true });
+      return;
+    }
+  }
+  fold();
+}
+
+function heard(basket: Basket & { shownFor: number }, quote: string) {
+  set({ latest: { shown: basket.shown, shownFor: basket.shownFor, quote } });
+  decide();
+}
+
+let lookNow: () => Promise<void> = async () => {};
 
 /** Whether this app is in the viewport. Many may be in a long conversation; only the ones in view keep watching,
  * so they don't hold the host's connections to the server open. */
@@ -207,30 +314,48 @@ const seen = new IntersectionObserver((entries) => {
 });
 seen.observe(document.documentElement);
 
-/** Keeps the basket current while the app is on screen, whoever changes it. */
+/** Keeps the basket current while the app is on screen, whoever changes it, and notices when a newer card takes
+ * over. Off screen it only looks in now and then, so a card scrolled away has folded by the time it's back. */
 export async function watchBasket(signal: AbortSignal) {
-  try {
-    const { basket } = await gql<{ basket: Basket }>(Q.BASKET);
+  let checked = 0;
+  const look = async () => {
+    checked = Date.now();
+    const q = watched() ?? "";
+    const { basket } = await gql<{ basket: Basket & { shownFor: number } }>(Q.BASKET, { q });
     newBasket(basket);
+    heard(basket, q);
+  };
+  lookNow = () => look().catch(() => {});
+  try {
+    await look();
   } catch {
-    /* the loop tries again */
+    // Couldn't ask: show the card rather than hold it hidden. The loop asks again.
+    if (!state.latest) {
+      set({ latest: { shown: state.seq ?? 0, shownFor: 0, quote: "" } });
+      decide();
+    }
   }
   let failures = 0;
-  while (!signal.aborted) {
+  while (!signal.aborted && !state.gone) {
     if (document.hidden || !onScreen) {
+      if (!document.hidden && Date.now() - checked > 30_000) await look().catch(() => {});
       await new Promise((r) => setTimeout(r, 1500));
       continue;
     }
     const asked = Date.now();
     const had = state.basket?.version ?? 0;
+    const shown = state.latest?.shown ?? state.seq ?? 0;
+    const q = watched() ?? "";
     try {
-      const { basket } = await gql<{ basket: Basket }>(Q.BASKET_WAIT, { v: had });
+      const { basket } = await gql<{ basket: Basket & { shownFor: number } }>(Q.BASKET_WAIT, { v: had, shown, q });
+      checked = Date.now();
+      heard(basket, q);
       // A version behind ours means the server started afresh (a new release, a lost session): take its word.
       if (basket.version < had) set({ basket });
       else newBasket(basket);
       failures = 0;
       // Answered at once without a change: don't spin.
-      if (basket.version === had && Date.now() - asked < 1000) await new Promise((r) => setTimeout(r, 3000));
+      if (basket.version === had && basket.shown === shown && Date.now() - asked < 1000) await new Promise((r) => setTimeout(r, 3000));
     } catch {
       failures++;
       await new Promise((r) => setTimeout(r, Math.min(30_000, 1000 * 2 ** failures)));
