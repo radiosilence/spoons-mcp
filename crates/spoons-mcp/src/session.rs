@@ -1,12 +1,14 @@
-//! What one MCP session (one conversation) is ordering: its basket, and the quotes it has made.
+//! What one person is ordering: their basket, the pub and table, and the quotes they've made.
 //!
-//! Kept in memory, per session, so the model and anything rendering the session's results share one basket, and
-//! nothing outlives the conversation: the server keeps no history between conversations. Quotes themselves are on
-//! disk ([`crate::orders::Store`]), since a payment must be checkable after a restart; only the list of which ones
-//! this session made lives here.
+//! Kept in memory, per person (the receipt address the gateway sets on every request), so the model and the app
+//! share one basket however the host and the gateway spread their calls over MCP sessions: in practice a session
+//! can last a single call. Without an address (stdio, or no gateway) it's per MCP session. Left alone for
+//! [`IDLE`], it starts afresh: a new visit. Quotes themselves are on disk ([`crate::orders::Store`]), since a
+//! payment must be checkable after a restart; only the list of which ones were made lives here.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
 
@@ -100,7 +102,8 @@ impl Basket {
                     .map(|price| price * f64::from(item.quantity))
             })
             .sum::<Option<f64>>()
-            .map(|total| (total * 100.0).round() / 100.0)
+            // An empty sum is -0.0, which would read "£-0.00".
+            .map(|total| (total * 100.0).round() / 100.0 + 0.0)
     }
 }
 
@@ -118,14 +121,32 @@ pub struct Session {
     version: watch::Sender<u64>,
     /// The latest card the model's calls put on screen, so older cards for the same round can fold away.
     shown: watch::Sender<Shown>,
+    /// The card on screen that's taking results as they come: its number, the one quote it'll take results about
+    /// if it's a paid round's receipt, and when it last checked in.
+    live: Mutex<Option<Live>>,
 }
 
-/// The cards results have put up: a count that goes up with each one, and the newest card about each quote.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What results have put on screen: a count that goes up with each one, the newest about each quote, and the
+/// newest itself, with the card showing it.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub seq: u64,
     pub quotes: HashMap<String, u64>,
+    /// The newest result's screen and hints, as the app reads them.
+    pub view: Option<serde_json::Value>,
+    /// The card showing it: an app on screen that took it over, or the result's own new card (`seq`).
+    pub by: u64,
 }
+
+#[derive(Clone, Debug)]
+struct Live {
+    card: u64,
+    only: Option<String>,
+    seen: Instant,
+}
+
+/// How recently a card must have checked in to count as on screen and take the next result.
+const LIVE: Duration = Duration::from_secs(12);
 
 impl Default for Session {
     fn default() -> Self {
@@ -134,18 +155,35 @@ impl Default for Session {
             state: Mutex::default(),
             version: watch::channel(0).0,
             shown: watch::channel(Shown::default()).0,
+            live: Mutex::default(),
         }
     }
 }
 
+/// How long a person's ordering is kept with nothing done to it.
+pub const IDLE: Duration = Duration::from_secs(12 * 60 * 60);
+
 /// Live sessions by id, each with the receipt address it belongs to, so an app's call can name its conversation's
-/// basket and nobody else's.
+/// basket and nobody else's; and each person's own.
 #[derive(Default)]
 pub struct Registry {
     sessions: Mutex<HashMap<String, (String, Weak<Session>)>>,
+    people: Mutex<HashMap<String, (Arc<Session>, Instant)>>,
 }
 
 impl Registry {
+    /// This person's ordering, kept across every call they make, fresh after [`IDLE`].
+    pub fn for_person(&self, tenant: &str) -> Arc<Session> {
+        let now = Instant::now();
+        let mut people = self.people.lock().unwrap();
+        people.retain(|_, (_, used)| now.duration_since(*used) < IDLE);
+        let (session, used) = people
+            .entry(tenant.to_owned())
+            .or_insert_with(|| (Arc::default(), now));
+        *used = now;
+        session.clone()
+    }
+
     pub fn register(&self, session: &Arc<Session>, tenant: &str) {
         let mut sessions = self.sessions.lock().unwrap();
         sessions.retain(|_, (_, s)| s.strong_count() > 0);
@@ -197,17 +235,44 @@ impl Session {
         self.version.subscribe()
     }
 
-    /// Records that a result of the model's put a card on screen, and returns its place in line.
-    pub fn show(&self, quote: Option<String>) -> u64 {
-        let mut seq = 0;
+    /// Records a result of the model's that shows something, and returns its place in line and the card that shows
+    /// it: the one on screen taking results, if one has checked in lately, else the result's own.
+    pub fn show(&self, quote: Option<String>, view: serde_json::Value) -> (u64, u64) {
+        let live = self
+            .live
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|l| l.seen.elapsed() < LIVE && (l.only.is_none() || l.only == quote))
+            .map(|l| l.card);
+        let (mut seq, mut by) = (0, 0);
         self.shown.send_modify(|shown| {
             shown.seq += 1;
             seq = shown.seq;
+            by = live.unwrap_or(seq);
+            shown.view = Some(view);
+            shown.by = by;
             if let Some(quote) = quote {
                 shown.quotes.insert(quote, seq);
             }
         });
-        seq
+        (seq, by)
+    }
+
+    /// A card on screen checking in to take the next result, or with `only`, the next about that quote (a receipt
+    /// follows its own round, not the next). The newest card claiming it wins.
+    pub fn check_in(&self, card: u64, only: Option<String>) {
+        let mut live = self.live.lock().unwrap();
+        let keep = live
+            .as_ref()
+            .is_some_and(|l| l.card > card && l.seen.elapsed() < LIVE);
+        if !keep {
+            *live = Some(Live {
+                card,
+                only,
+                seen: Instant::now(),
+            });
+        }
     }
 
     pub fn shown(&self) -> Shown {

@@ -160,8 +160,12 @@ impl Spoons {
         }
     }
 
-    /// The basket a call works on: its own MCP session's, or the one an app names, if it belongs to the caller.
+    /// The basket a call works on: the caller's own, kept per person since a host or gateway may give every call an
+    /// MCP session of its own; without an address, its MCP session's, or the one an app names.
     fn session_for(&self, caller: &Caller, hints: Option<&crate::ui::Hints>) -> Arc<Session> {
+        if !caller.tenant().is_empty() {
+            return self.service.sessions.for_person(caller.tenant());
+        }
         self.service
             .sessions
             .register(&self.session, caller.tenant());
@@ -191,9 +195,8 @@ impl Spoons {
         variables: Option<&str>,
     ) -> Result<async_graphql::Response, String> {
         let variables = parse_variables(variables)?;
-        Ok(self
-            .execute_in(self.session.clone(), caller, query, &variables)
-            .await)
+        let session = self.session_for(&caller, None);
+        Ok(self.execute_in(session, caller, query, &variables).await)
     }
 
     async fn execute_in(
@@ -255,15 +258,20 @@ impl Spoons {
         }
         // Each card the model's calls put up is the newest; the app folds older ones for the same round away, so
         // the conversation shows one card that moves on rather than one per call.
-        let shown = view
-            .as_ref()
-            .filter(|_| !for_app)
-            .map(|v| session.show(v["quoteId"].as_str().map(str::to_owned)));
+        // A card already on screen takes the result over, and this call's own card draws nothing: one app that
+        // moves on with the order rather than a new one per call.
+        let shown = view.as_ref().filter(|_| !for_app).map(|v| {
+            session.show(
+                v["quoteId"].as_str().map(str::to_owned),
+                serde_json::json!({ "view": v, "ui": hints }),
+            )
+        });
         let structured = serde_json::json!({
             "view": view,
             "ui": hints,
             "session": session.id,
-            "shown": shown,
+            "shown": shown.map(|(seq, _)| seq),
+            "shownBy": shown.map(|(_, by)| by),
         });
         let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
         result.structured_content = Some(structured);

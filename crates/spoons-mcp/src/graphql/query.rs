@@ -127,8 +127,18 @@ impl QueryRoot {
         #[graphql(desc = "For the app: also answer when `shown` passes this.")] shown_from: Option<
             u64,
         >,
+        #[graphql(
+            desc = "For the app: the card asking, on screen and taking results as they come."
+        )]
+        card: Option<u64>,
+        #[graphql(desc = "For the app: with `card`, take only results about this quote.")]
+        card_quote: Option<ID>,
     ) -> Basket {
         let session = ctx.data_unchecked::<Arc<Session>>();
+        let only = card_quote.map(|q| q.0);
+        if let Some(card) = card {
+            session.check_in(card, only.clone());
+        }
         if let Some(from) = changed_from {
             let mut watch = session.watch();
             let mut shown = session.watch_shown();
@@ -146,6 +156,9 @@ impl QueryRoot {
                 }
             })
             .await;
+        }
+        if let Some(card) = card {
+            session.check_in(card, only);
         }
         Basket {
             basket: session.basket(),
