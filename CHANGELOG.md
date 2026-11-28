@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.9
+
+### Fixed
+
+- **The app is one card that moves on with the order.** The basket, the pub and table, and the app's cards are now kept per person rather than per MCP session, since a gateway can open a session per call: that had every call start from an empty basket, cards showing "Empty basket" and never folding, and the pub forgotten between calls. And a card on screen now takes the model's next result over and shows it in place, the pub list becoming the menu, the basket, the quote and the order, while that call's own frame draws nothing; a new card appears only when the last one has scrolled away or is a paid round's receipt. An empty basket reads £0.00, not £-0.00.
+
 ## 0.5.8
 
 ### Fixed
