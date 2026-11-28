@@ -1031,10 +1031,7 @@ async fn a_card_on_screen_follows_its_round() {
         .spoons
         .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
         .await;
-    assert_eq!(
-        note(&at_once),
-        "The Wetherspoon's app on screen now shows the basket."
-    );
+    assert!(note(&at_once).starts_with("The Wetherspoon\'s app on screen now shows the basket. If the order was quoted, `quote` again"));
 
     // Off the screen, it takes nothing; nor does a number from another lifetime.
     h.spoons
@@ -1076,10 +1073,7 @@ async fn a_card_on_screen_follows_its_round() {
     })
     .await
     .expect("the card's wait should end when it's handed something");
-    assert_eq!(
-        note(&added),
-        "The Wetherspoon's app on screen now shows the basket."
-    );
+    assert!(note(&added).starts_with("The Wetherspoon\'s app on screen now shows the basket. If the order was quoted, `quote` again"));
     let seen = &answer(&woken)["data"]["basket"];
     assert_eq!(seen["shown"], 3);
     assert_eq!(seen["shownIn"], 3);
@@ -1105,10 +1099,7 @@ async fn a_card_on_screen_follows_its_round() {
         .spoons
         .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
         .await;
-    assert_eq!(
-        note(&again),
-        "The Wetherspoon's app on screen now shows the basket."
-    );
+    assert!(note(&again).starts_with("The Wetherspoon\'s app on screen now shows the basket. If the order was quoted, `quote` again"));
 }
 
 /// `spoons_app` refuses what it can't use rather than showing the wrong thing.

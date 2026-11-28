@@ -47,10 +47,15 @@ The flow, when the user wants something:\n\
 which prices it at the till. Ask only what you can't work out (no table given yet, a pub you can't tell); if they \
 have to choose a pub, show them the choices with `spoons_app` PUBS.\n\
 2. Show them the order: call `spoons_app` with `{\"screen\": \"QUOTE\"}` straight after the `quote`, and say the \
-lines, table and total in a sentence. The card is what they check and can pay from.\n\
-3. Pay when they say yes: `pay` PREVIEW then CONFIRM with `spoons` (below). The card on screen follows the payment by \
-itself; don't show it again.\n\
-4. The next order is a new round: work it out the same way and show its quote with `spoons_app` again. The pub and \
+lines, table and total in a sentence, ending with something like \"tap Confirm payment, or say yes\". The card is \
+the order: they check it and pay from it.\n\
+3. Keep it current: while it's quoted, every change they ask for (add, remove, swap, another table) is a basket \
+change and then `quote` again, so the card on screen shows the new order and total. Don't put up another card for \
+it.\n\
+4. Paying: a tap on the card's Confirm payment pays (it reaches you as context: don't pay again, follow with `order` \
+if they ask how it's going), or a yes in the chat, which is `pay` PREVIEW then CONFIRM with `spoons` (below). The \
+card follows the payment by itself.\n\
+5. The next order is a new round: work it out the same way and show its quote with `spoons_app` again. The pub and \
 table carry over.\n\
 When they're browsing rather than ordering (\"what's on?\", \"what ales have they got?\"), `spoons_app` MENU shows \
 the menu, with `focus` or `highlight` for what they asked about. Don't call `spoons_app` for each step: once a card is \
@@ -293,11 +298,16 @@ impl Spoons {
                     .as_str()
                     .map_or_else(|| session.round(), |q| session.round_of(q));
                 let what = crate::ui::describe(&view);
-                let note =
-                    match session.hand_off(round, serde_json::json!({ "view": view, "ui": {} })) {
-                        Some(_) => format!("The Wetherspoon's app on screen now shows {what}."),
-                        None => no_app_note(&view, what),
-                    };
+                let note = match session
+                    .hand_off(round, serde_json::json!({ "view": view, "ui": {} }))
+                {
+                    Some(_) if view["screen"] == "basket" => format!(
+                        "The Wetherspoon's app on screen now shows {what}. If the order was quoted, `quote` again \
+                         so the card shows the new order and total, with its Confirm payment button."
+                    ),
+                    Some(_) => format!("The Wetherspoon's app on screen now shows {what}."),
+                    None => no_app_note(&view, what),
+                };
                 body["extensions"]["app"] = serde_json::json!(note);
             }
         }
@@ -488,8 +498,9 @@ impl Spoons {
                        an order. To pay, on the user's yes, call `pay` PREVIEW then CONFIRM: the server enters \
                        the saved card itself, so you never handle card details. The pub and table stick once \
                        given. This tool draws nothing; the Wetherspoon's app is shown with `spoons_app`. After a \
-                       `quote`, call `spoons_app` with `{\"screen\": \"QUOTE\"}` so the user sees the total \
-                       and can pay with a tap; likewise PUBS when they must choose a pub, and MENU when they ask \
+                       `quote`, call `spoons_app` with `{\"screen\": \"QUOTE\"}` so the user sees the order \
+                       and can pay with a tap; after any change to a quoted order, `quote` again and the card \
+                       updates; likewise PUBS when they must choose a pub, and MENU when they ask \
                        what's on. Each response's `extensions.app` says when to. Get the schema from \
                        `spoons_schema` first. Variables are a JSON string.",
         // Not marked destructive: most calls read the menu or change the conversation's own basket, and hosts
