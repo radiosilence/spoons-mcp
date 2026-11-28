@@ -1,10 +1,10 @@
-//! The MCP App (the `io.modelcontextprotocol/ui` extension, spec 2026-01-26): one HTML page, linked to the `spoons`
-//! tool, that hosts render beside its results.
+//! The MCP App (the `io.modelcontextprotocol/ui` extension, spec 2026-01-26): one HTML page, linked to the
+//! `spoons_app` tool only. Hosts draw a frame for every call to a linked tool, so `spoons` does the work unlinked.
 //!
-//! Conversation comes first and the app is an enhancement. The tool's text result is the GraphQL response, whole
-//! and readable without the app. For hosts that render apps, the result also carries `structuredContent`: that
-//! response plus a `view` saying which screen fits it, worked out here from the operation that ran, so the app
-//! needn't guess from whatever fields the model happened to select. The app then reads what it shows through the
+//! Conversation comes first and the app is an enhancement: every result reads on its own as text. `spoons_app` puts
+//! up a card for a round (one order), and what the model then does with `spoons` in that round is handed to the
+//! card while it's on screen: [`view`] works out which screen fits a `spoons` result from the operation that ran, so
+//! the app needn't guess from whatever fields the model happened to select. The app reads what it shows through the
 //! same `spoons` tool, with the same GraphQL, and changes things the same way: there is no private path.
 //!
 //! The page is built from `crates/spoons-mcp/app` by `just app` into `assets/app.html`, one self-contained file
@@ -50,11 +50,23 @@ pub fn resource_meta() -> rmcp::model::MetaObject {
     rmcp::model::MetaObject(meta)
 }
 
-/// How the model would like a result shown. Every part is optional and only a preference.
+/// What a view shows, in words for the model: "the quote".
+pub fn describe(view: &Value) -> &'static str {
+    match view["screen"].as_str() {
+        Some("pubs") if !view["pub"].is_null() => "the pub",
+        Some("pubs") => "the pubs",
+        Some("menu") => "the menu",
+        Some("basket") => "the basket",
+        Some("quote") => "the quote",
+        Some("order") => "the order's progress",
+        _ => "this",
+    }
+}
+
+/// How a result is shown, for the app's own calls (`NONE`) and `spoons_app`. Every part is optional.
 #[derive(Debug, Default, Clone, Deserialize, schemars::JsonSchema, serde::Serialize)]
 pub struct Hints {
-    /// `COMPACT` for a quick one-card view, `FULL` for the whole screen, `NONE` to show nothing for this call.
-    /// Left out, the app chooses: compact for small results, full for menus and pub lists.
+    /// `NONE` on the app's own calls.
     pub view: Option<ViewMode>,
     /// What to bring into view: a menu kind such as `CASK_ALE`, or a product id.
     pub focus: Option<String>,

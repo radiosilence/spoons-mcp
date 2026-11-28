@@ -118,9 +118,8 @@ export interface BasketLine {
 
 export interface Basket {
   version: number;
-  /** How many results have put something on screen, and the card showing the newest. */
+  /** How many things have been shown, in any round. */
   shown: number;
-  shownBy: number;
   /** Which lifetime of this ordering those numbers are from: a restart or a fresh start begins a new one. */
   epoch: string | null;
   table: number | null;

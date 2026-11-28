@@ -715,6 +715,12 @@ impl MutationRoot {
                                 Ok(())
                             });
                         }
+                        // Paid for: the next order is a new round, whatever the basket holds.
+                        if report.question.is_none()
+                            && session.round_of(&quote_id) == session.round()
+                        {
+                            session.end_round();
+                        }
                         PayResult {
                             success: true,
                             action,

@@ -1223,6 +1223,15 @@ pub struct BasketLine {
     pub note: Option<String>,
 }
 
+/// What's been shown in a round, for the app.
+fn in_round(ctx: &Context<'_>, round: &ID) -> Option<crate::session::InRound> {
+    ctx.data_opt::<Arc<crate::session::Session>>()?
+        .shown()
+        .rounds
+        .get(round.as_str())
+        .cloned()
+}
+
 impl Basket {
     fn currency(&self) -> &'static str {
         self.basket.pub_ref.as_ref().map_or("GBP", |p| p.currency)
@@ -1316,7 +1325,7 @@ impl Basket {
     async fn version(&self) -> u64 {
         self.basket.version
     }
-    /// For the app: how many cards results have put on screen. Not for the model.
+    /// For the app: how many things have been shown, in any round. Not for the model.
     async fn shown(&self, ctx: &Context<'_>) -> u64 {
         ctx.data_opt::<Arc<crate::session::Session>>()
             .map_or(0, |s| s.shown().seq)
@@ -1326,25 +1335,26 @@ impl Basket {
         ctx.data_opt::<Arc<crate::session::Session>>()
             .map(|s| ID(s.id.clone()))
     }
-    /// For the app: the card showing the newest result. Not for the model.
-    async fn shown_by(&self, ctx: &Context<'_>) -> u64 {
+    /// For the app: the round being ordered. Not for the model.
+    async fn round(&self, ctx: &Context<'_>) -> Option<ID> {
         ctx.data_opt::<Arc<crate::session::Session>>()
-            .map_or(0, |s| s.shown().by)
+            .map(|s| ID(s.round()))
     }
-    /// For the app: the newest result's screen. Not for the model.
-    async fn shown_view(
+    /// For the app: the newest thing shown in this round, 0 for none. Not for the model.
+    async fn shown_in(&self, ctx: &Context<'_>, round: ID) -> u64 {
+        in_round(ctx, &round).map_or(0, |r| r.seq)
+    }
+    /// For the app: the card showing this round's newest thing, 0 for none. Not for the model.
+    async fn shown_by_in(&self, ctx: &Context<'_>, round: ID) -> u64 {
+        in_round(ctx, &round).map_or(0, |r| r.by)
+    }
+    /// For the app: this round's newest thing's screen. Not for the model.
+    async fn shown_view_in(
         &self,
         ctx: &Context<'_>,
+        round: ID,
     ) -> Option<async_graphql::Json<serde_json::Value>> {
-        ctx.data_opt::<Arc<crate::session::Session>>()
-            .and_then(|s| s.shown().view)
-            .map(async_graphql::Json)
-    }
-    /// For the app: the newest card about this quote, 0 for none. Not for the model.
-    async fn shown_for(&self, ctx: &Context<'_>, quote: ID) -> u64 {
-        ctx.data_opt::<Arc<crate::session::Session>>()
-            .and_then(|s| s.shown().quotes.get(quote.as_str()).copied())
-            .unwrap_or(0)
+        in_round(ctx, &round).map(|r| async_graphql::Json(r.view))
     }
     /// Ready to quote: something in it, a table set, and every line on that table's menu.
     async fn ready(&self) -> bool {

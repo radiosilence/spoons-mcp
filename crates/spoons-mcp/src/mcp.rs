@@ -1,8 +1,8 @@
-//! MCP: two tools, as the sibling servers have — the schema, and a query.
-//!
-//! The schema stays behind a tool call rather than in the always-loaded tool descriptions, so a session that never
-//! mentions the pub pays almost nothing for having this connected. Each MCP session gets its own basket; the
-//! service underneath (menus, the pub list, quotes on disk) is shared by all of them.
+//! MCP: three tools. `spoons_schema` gives the schema, kept behind a call so a session that never mentions the pub
+//! pays almost nothing for it. `spoons` is GraphQL, for everything read or done. `spoons_app` shows the
+//! Wetherspoon's app in hosts that show MCP apps; only it is linked to the app, since hosts draw a frame for every
+//! call to a linked tool, so the work in between draws none. Ordering is kept per person (see
+//! [`crate::session`]); the service underneath (menus, the pub list, quotes on disk) is shared.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -82,21 +82,21 @@ not a stray \"yes\" or \"go on\" inside a muddle of other talk; when you can't t
 Search forgives what dictation mangles: pass what the user said (\"broccoli barge\", \"sumo\", \"a mocktail\", \
 \"alcohol free lager\") rather than guessing names; results come best first, and `closeMatches` says when none \
 had every word, so say they're the nearest. Page long lists with `first` and `after`.\n\n\
-The basket belongs to this conversation, and the server keeps no history between conversations, so take the pub, \
-table and usual order from this one. For \"another\" or \"same again\", `basketFromQuote` with the last quote \
-(`quotes` lists this conversation's), then `quote`, to the same table.\n\n\
+The basket is the user's, kept by the server for the day (it starts afresh after twelve idle hours), and there's no \
+history beyond that, so take the pub, table and usual order from this conversation. For \"another\" or \"same again\", `basketFromQuote` with the last quote \
+(`quotes` lists the user's from today), then `quote`, to the same table.\n\n\
 The till's price is what's charged; when it differs from the menu (`differsFromMenu`), say so. A pub's menu is read \
 once per area per day, after which searching and filtering it are free; field descriptions say what the rest costs. \
 `now` gives the time in London for free.\n\n\
-Hosts that show apps draw a Wetherspoon's app beside `spoons` results: pubs, the menu, the basket, a quote or an \
-order, whichever the result is about. Steer it with the tool's optional `ui` argument (`view: COMPACT` for a quick \
-card, `FULL`, or `NONE` for nothing; `focus` a kind such as `CASK_ALE` or a product id; `highlight` product ids). \
-Every call draws a card and they pile up in the chat, so show one per request: pass `ui: {view: NONE}` on the steps \
-on the way (searching, adding to the basket, `pay` PREVIEW) and let the result the user wants be the card: the \
-menu when they're browsing, the quote when they're ordering, the order once it's paid. The user can also build the basket and pay there, with the quote's \"Confirm payment\" button; that's a \
-shortcut, not the only way, and a yes in the chat is just as good. What they do there reaches you as context: if \
-they've paid in the app, don't pay that quote again or quote the same round again, follow it with `order`. Keep the reply readable \
-without the app: not every host shows it.";
+Hosts that show apps can show the Wetherspoon's app: `spoons_app` puts it up (pubs to choose from, the menu, \
+the basket, a quote, an order), and while it's on screen it follows the order as you work with `spoons`: a result \
+says in `extensions.app` whether the app on screen now shows it. So `spoons` does the work and draws nothing, and \
+`spoons_app` is for when there's something the user should see and no app is on screen for it: typically the pubs \
+to pick from, the menu when they're browsing, the quote before they pay. Once per order is usually enough; a new \
+order gets a new one. The user can also build the basket and pay there, with the quote's \"Confirm payment\" button; \
+that's a shortcut, not the only way, and a yes in the chat is just as good. What they do there reaches you as \
+context: if they've paid in the app, don't pay that quote again or quote the same round again, follow it with \
+`order`. Keep the reply readable without the app: not every host shows it.";
 
 #[derive(Clone)]
 pub struct Spoons {
@@ -115,10 +115,59 @@ pub struct GraphqlRequest {
     pub query: String,
     /// Variables, as a JSON object encoded in a string.
     pub variables: Option<String>,
-    /// How hosts that show the Wetherspoon's app should present this result. Optional; leave it out unless the
-    /// user wants something particular on screen.
+    /// Set by the Wetherspoon's app on its own calls. Leave it out: to show the user something, call `spoons_app`.
     #[serde(default, deserialize_with = "lenient_hints")]
     pub ui: Option<crate::ui::Hints>,
+}
+
+/// What `spoons_app` shows.
+#[derive(Debug, Clone, Copy, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AppScreen {
+    /// Pubs to choose from: by `query`, `near`, or one `pub`.
+    Pubs,
+    /// A pub's menu, to browse and add from: `pub` (default the conversation's), `table`, `search`, `kinds`.
+    Menu,
+    /// The basket.
+    Basket,
+    /// A quote, with its Confirm payment button: `quoteId`, default the latest.
+    Quote,
+    /// An order's progress once paying has started: `quoteId`, default the latest.
+    Order,
+}
+
+#[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
+pub struct LatLng {
+    pub lat: f64,
+    pub lng: f64,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppRequest {
+    /// What to show.
+    pub screen: AppScreen,
+    /// A pub's ref, for MENU or PUBS. Default the conversation's pub.
+    #[serde(rename = "pub")]
+    pub pub_: Option<i64>,
+    /// PUBS: a search, as for `pubs(query:)`.
+    pub query: Option<String>,
+    /// PUBS: nearest first to here.
+    pub near: Option<LatLng>,
+    /// MENU: the table, whose area sets the prices. Default the conversation's, at its pub.
+    pub table: Option<i64>,
+    /// MENU: open on a search.
+    pub search: Option<String>,
+    /// MENU: only these kinds.
+    pub kinds: Option<Vec<crate::catalogue::Kind>>,
+    /// QUOTE or ORDER: which. Default the latest.
+    pub quote_id: Option<String>,
+    /// `COMPACT` for a small card, `FULL` for the whole thing. Left out, the app chooses.
+    pub view: Option<crate::ui::ViewMode>,
+    /// MENU: what to bring into view, a kind such as `CASK_ALE` or a product id.
+    pub focus: Option<String>,
+    /// MENU: product ids to pick out, such as the ones the user asked about.
+    pub highlight: Option<Vec<String>>,
 }
 
 /// `ui` as an object, or as a JSON string the way `variables` goes, which models do by habit. Hints only steer
@@ -212,8 +261,8 @@ impl Spoons {
         self.schema.execute(request).await
     }
 
-    /// A tool result: the response as text for everyone, and as structured content with the screen that fits it
-    /// for hosts showing the app.
+    /// A `spoons` result: the response as text. A result worth seeing goes to the round's card if one is on
+    /// screen, and `extensions.app` tells the model whether it did; this tool draws nothing of its own.
     pub async fn run_tool(&self, caller: Caller, req: &GraphqlRequest) -> CallToolResult {
         let variables = match parse_variables(req.variables.as_deref()) {
             Ok(v) => v,
@@ -223,61 +272,135 @@ impl Spoons {
         let response = self
             .execute_in(session.clone(), caller, &req.query, &variables)
             .await;
-        let body = serde_json::to_value(&response).unwrap_or_default();
+        let mut body = serde_json::to_value(&response).unwrap_or_default();
         let hints = req.ui.clone().unwrap_or_default();
-        // The app's own calls answer it once, compactly: a menu is hundreds of kilobytes, and hosts stop handing
-        // large results to apps. The model's calls read as before, and carry for the app only what screen fits,
-        // since the structured copy isn't shown to the model and the app reads its own data.
+        // The app's own calls answer it compactly and change nothing on screen.
         let for_app = hints.view == Some(crate::ui::ViewMode::None);
+        if !for_app {
+            let data = body.get("data").cloned().unwrap_or_default();
+            if let Some(view) = crate::ui::view(&req.query, &variables, &data, &hints) {
+                let view = fill_in(&session, view);
+                let round = view["quoteId"]
+                    .as_str()
+                    .map_or_else(|| session.round(), |q| session.round_of(q));
+                let what = crate::ui::describe(&view);
+                let note = match session
+                    .hand_off(round, serde_json::json!({ "view": view, "ui": {} }))
+                {
+                    Some(_) => format!("The Wetherspoon's app on screen now shows {what}."),
+                    None => format!(
+                        "No Wetherspoon's app is on screen for this order. Where the host shows apps and the user \
+                         should see {what}, call `spoons_app`."
+                    ),
+                };
+                body["extensions"]["app"] = serde_json::json!(note);
+            }
+        }
         let text = if for_app {
             serde_json::to_string(&body)
         } else {
             serde_json::to_string_pretty(&body)
         }
         .unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}"));
-        let data = body.get("data").cloned().unwrap_or_default();
-        let mut view = crate::ui::view(&req.query, &variables, &data, &hints);
-        // `pub` without a ref is the conversation's pub: the app needs its ref all the same.
-        if let Some(view) = view
-            .as_mut()
-            .filter(|v| v.get("pub").is_some_and(serde_json::Value::is_null))
-            && let Some(here) = session.basket().pub_ref
-        {
-            view["pub"] = serde_json::json!(here.venue_ref);
-        }
-        // A menu opened without a table is the conversation's table, when it's at that pub: the app adds to it.
-        if let Some(view) = view
-            .as_mut()
-            .filter(|v| v["screen"] == "menu" && v["table"].is_null())
-        {
-            let basket = session.basket();
-            if let (Some(here), Some(table)) = (&basket.pub_ref, basket.table)
-                && view["pub"] == serde_json::json!(here.venue_ref)
-            {
-                view["table"] = serde_json::json!(table);
+        CallToolResult::success(vec![ContentBlock::text(text)])
+    }
+
+    /// A `spoons_app` result: a new card for the round, with a line for the model saying what it shows.
+    pub fn run_app(&self, caller: &Caller, req: &AppRequest) -> CallToolResult {
+        let session = self.session_for(caller, None);
+        let basket = session.basket();
+        let here = basket.pub_ref.as_ref().map(|p| p.venue_ref as i64);
+        let quote_id = || {
+            req.quote_id
+                .clone()
+                .or_else(|| session.quotes().last().cloned())
+                .ok_or("there's no quote yet: make one with `quote` first")
+        };
+        let view = match req.screen {
+            AppScreen::Pubs => {
+                let pub_ = req.pub_.or(if req.query.is_none() && req.near.is_none() {
+                    here
+                } else {
+                    None
+                });
+                if req.query.is_none() && req.near.is_none() && pub_.is_none() {
+                    Err("say which pubs: `query`, `near` or `pub`")
+                } else {
+                    Ok(
+                        serde_json::json!({ "screen": "pubs", "query": req.query, "near": req.near, "pub": pub_ }),
+                    )
+                }
             }
-        }
-        // Each card the model's calls put up is the newest; the app folds older ones for the same round away, so
-        // the conversation shows one card that moves on rather than one per call.
-        // A card already on screen takes the result over, and this call's own card draws nothing: one app that
-        // moves on with the order rather than a new one per call.
-        let shown = view.as_ref().filter(|_| !for_app).map(|v| {
-            session.show(
-                v["quoteId"].as_str().map(str::to_owned),
-                serde_json::json!({ "view": v, "ui": hints }),
-            )
-        });
-        let structured = serde_json::json!({
+            AppScreen::Menu => match req.pub_.or(here) {
+                None => Err("there's no pub yet: pass `pub`"),
+                Some(pub_) => {
+                    let table = req
+                        .table
+                        .or(basket.table.filter(|_| Some(pub_) == here).map(i64::from));
+                    Ok(serde_json::json!({
+                        "screen": "menu", "pub": pub_, "table": table, "search": req.search, "kinds": req.kinds,
+                    }))
+                }
+            },
+            AppScreen::Basket => Ok(serde_json::json!({ "screen": "basket" })),
+            AppScreen::Quote => {
+                quote_id().map(|id| serde_json::json!({ "screen": "quote", "quoteId": id }))
+            }
+            AppScreen::Order => {
+                quote_id().map(|id| serde_json::json!({ "screen": "order", "quoteId": id }))
+            }
+        };
+        let view = match view {
+            Ok(view) => view,
+            Err(error) => return CallToolResult::error(vec![ContentBlock::text(error)]),
+        };
+        let hints = crate::ui::Hints {
+            view: req.view,
+            focus: req.focus.clone(),
+            highlight: req.highlight.clone(),
+            session: None,
+        };
+        let round = view["quoteId"]
+            .as_str()
+            .map_or_else(|| session.round(), |q| session.round_of(q));
+        let seq = session.show_new(
+            round.clone(),
+            serde_json::json!({ "view": view, "ui": hints }),
+        );
+        let text = format!(
+            "Showing {} in the Wetherspoon's app. It follows what you do with `spoons` while it's on screen, so \
+             there's no need to call this again for the same order unless a result says it isn't on screen. Say \
+             what matters in words too: not every host shows apps.",
+            crate::ui::describe(&view)
+        );
+        let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
+        result.structured_content = Some(serde_json::json!({
             "view": view,
             "ui": hints,
             "session": session.id,
-            "shown": shown.map(|(seq, _)| seq),
-            "shownBy": shown.map(|(_, by)| by),
-        });
-        let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
-        result.structured_content = Some(structured);
+            "shown": seq,
+            "round": round,
+        }));
         result
     }
+}
+
+/// Fills in what a view left to the conversation: its pub, and a menu's table when it's at that pub.
+fn fill_in(session: &Session, mut view: serde_json::Value) -> serde_json::Value {
+    let basket = session.basket();
+    if view.get("pub").is_some_and(serde_json::Value::is_null)
+        && let Some(here) = &basket.pub_ref
+    {
+        view["pub"] = serde_json::json!(here.venue_ref);
+    }
+    if view["screen"] == "menu"
+        && view["table"].is_null()
+        && let (Some(here), Some(table)) = (&basket.pub_ref, basket.table)
+        && view["pub"] == serde_json::json!(here.venue_ref)
+    {
+        view["table"] = serde_json::json!(table);
+    }
+    view
 }
 
 fn parse_variables(variables: Option<&str>) -> Result<async_graphql::Variables, String> {
@@ -335,13 +458,13 @@ impl Spoons {
                        menu (real and guest ales, lager, cider, wine, spirits, alcohol-free, soft and hot drinks, \
                        food) with prices for a table, keep a basket, price it at the till, and pay, cancel or track \
                        an order. To pay, on the user's yes, call `pay` PREVIEW then CONFIRM: the server enters \
-                       the saved card itself, so you never handle card details. The pub and table stick for the conversation once given. Get the schema from `spoons_schema` \
-                       first. Variables are a JSON string.",
+                       the saved card itself, so you never handle card details. The pub and table stick once \
+                       given. It draws nothing: to show the user the app, call `spoons_app`. Get the schema from \
+                       `spoons_schema` first. Variables are a JSON string.",
         // Not marked destructive: most calls read the menu or change the conversation's own basket, and hosts
         // ask the user before every call to a destructive tool. What does reach the pub (pay, cancelOrder,
         // sendDuplicate) is PREVIEW then CONFIRM with a token, on the user's say-so in the chat.
-        annotations(destructive_hint = false, open_world_hint = true),
-        meta = crate::ui::tool_meta()
+        annotations(destructive_hint = false, open_world_hint = true)
     )]
     async fn spoons(
         &self,
@@ -349,6 +472,26 @@ impl Spoons {
         Parameters(req): Parameters<GraphqlRequest>,
     ) -> ToolResult {
         Ok(self.run_tool(self.caller(&ctx), &req).await)
+    }
+
+    #[tool(
+        name = "spoons_app",
+        title = "Wetherspoon's app",
+        description = "Show the user the Wetherspoon's app, in hosts that show apps: pubs to choose from, a menu, \
+                       the basket, a quote with its Confirm payment button, or an order's progress. It reads \
+                       nothing new and changes nothing. Once on screen it follows the order as you work with \
+                       `spoons`, so call this when there's something the user should see and no app is on screen \
+                       for it (a `spoons` result's `extensions.app` says): typically the pubs to pick from, the \
+                       menu when they're browsing, the quote before they pay. A new order gets a new one.",
+        annotations(read_only_hint = true),
+        meta = crate::ui::tool_meta()
+    )]
+    async fn spoons_app(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(req): Parameters<AppRequest>,
+    ) -> ToolResult {
+        Ok(self.run_app(&self.caller(&ctx), &req))
     }
 }
 

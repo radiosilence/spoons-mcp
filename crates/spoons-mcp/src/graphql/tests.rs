@@ -815,30 +815,98 @@ fn answer(result: &rmcp::model::CallToolResult) -> Value {
     serde_json::from_str(block["text"].as_str().unwrap()).unwrap()
 }
 
+fn gql_call(query: &str, variables: Value, ui: Value) -> crate::mcp::GraphqlRequest {
+    serde_json::from_value(json!({ "query": query, "variables": variables.to_string(), "ui": ui }))
+        .unwrap()
+}
+
+fn app_call(request: Value) -> crate::mcp::AppRequest {
+    serde_json::from_value(request).unwrap()
+}
+
+/// A tool result's text, for an error.
+fn text(result: &rmcp::model::CallToolResult) -> String {
+    let block = serde_json::to_value(&result.content[0]).unwrap();
+    block["text"].as_str().unwrap().to_owned()
+}
+
+/// `spoons` does the work and draws nothing, saying whether an app is on screen; `spoons_app` shows something,
+/// filling in the conversation's pub, table and latest quote.
 #[tokio::test]
-async fn a_tool_result_carries_the_screen_for_the_app() {
+async fn spoons_does_the_work_and_spoons_app_shows_it() {
     let h = harness().await;
-    let request: crate::mcp::GraphqlRequest = serde_json::from_value(json!({
-        "query": "query($t: Int) { pub(ref: 254) { menu(table: $t, search: \"ale\") { totalCount } } }",
-        "variables": "{\"t\": 4}",
-        "ui": { "view": "FULL", "focus": "CASK_ALE" },
-    }))
-    .unwrap();
-    let result = h.spoons.run_tool(caller(), &request).await;
-    let structured = result.structured_content.clone().unwrap();
-    assert_eq!(
-        structured["view"],
-        json!({ "screen": "menu", "pub": 254, "table": 4, "search": "ale" })
-    );
-    assert_eq!(structured["ui"]["focus"], "CASK_ALE");
-    // The response itself is the text, for the model and hosts without the app; it isn't sent twice.
-    assert!(structured.get("data").is_none());
+    let menu = h
+        .spoons
+        .run_tool(
+            caller(),
+            &gql_call(
+                "{ pub(ref: 254) { menu { totalCount } } }",
+                json!({}),
+                json!(null),
+            ),
+        )
+        .await;
+    assert!(menu.structured_content.is_none(), "spoons draws nothing");
+    let note = answer(&menu)["extensions"]["app"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert!(
-        answer(&result)["data"]["pub"]["menu"]["totalCount"]
+        note.starts_with("No Wetherspoon's app is on screen"),
+        "{note}"
+    );
+    assert!(
+        answer(&menu)["data"]["pub"]["menu"]["totalCount"]
             .as_u64()
             .unwrap()
             > 0
     );
+    // Nothing worth a screen: no note.
+    let now = h
+        .spoons
+        .run_tool(
+            caller(),
+            &gql_call("{ now { time } }", json!({}), json!(null)),
+        )
+        .await;
+    assert!(answer(&now).get("extensions").is_none());
+
+    let no_pub = h
+        .spoons
+        .run_app(&caller(), &app_call(json!({ "screen": "MENU" })));
+    assert_eq!(no_pub.is_error, Some(true));
+    assert!(text(&no_pub).contains("no pub yet"));
+    let no_quote = h
+        .spoons
+        .run_app(&caller(), &app_call(json!({ "screen": "QUOTE" })));
+    assert!(text(&no_quote).contains("no quote yet"));
+
+    h.spoons
+        .run_tool(
+            caller(),
+            &gql_call(
+                "mutation { setTable(pub: 254, table: 4) { success } }",
+                json!({}),
+                json!(null),
+            ),
+        )
+        .await;
+    let shown = h.spoons.run_app(
+        &caller(),
+        &app_call(json!({ "screen": "MENU", "focus": "CASK_ALE" })),
+    );
+    let structured = shown.structured_content.clone().unwrap();
+    assert_eq!(
+        structured["view"],
+        json!({ "screen": "menu", "pub": 254, "table": 4, "search": null, "kinds": null })
+    );
+    assert_eq!(structured["ui"]["focus"], "CASK_ALE");
+    assert_eq!(structured["shown"], 1);
+    assert!(text(&shown).starts_with("Showing the menu"));
+    let basket = h
+        .run("{ basket { round shownIn(round: \"x\") } }", json!({}))
+        .await;
+    assert_eq!(structured["round"], basket["basket"]["round"]);
 }
 
 #[tokio::test]
@@ -850,28 +918,26 @@ async fn the_app_reaches_its_conversations_basket_and_no_one_elses() {
         email: None,
         card: Ok(None),
     };
-    let call = |query: &str, session: Option<&str>| -> crate::mcp::GraphqlRequest {
-        serde_json::from_value(
-            json!({ "query": query, "ui": { "view": "NONE", "session": session } }),
-        )
-        .unwrap()
-    };
     let add = format!("mutation {{ basketAdd(pub: 254, productId: \"{ABBOT}\") {{ success }} }}");
-    let model = h.spoons.run_tool(anon(), &call(&add, None)).await;
-    let session = model.structured_content.unwrap()["session"]
+    h.spoons
+        .run_tool(anon(), &gql_call(&add, json!({}), json!(null)))
+        .await;
+    let card = h
+        .spoons
+        .run_app(&anon(), &app_call(json!({ "screen": "BASKET" })));
+    let session = card.structured_content.unwrap()["session"]
         .as_str()
         .unwrap()
         .to_owned();
     // The host gave the app a session of its own; naming the conversation's reaches its basket.
     let app = h.spoons.for_new_session();
+    let ui = json!({ "view": "NONE", "session": session });
     let seen = app
-        .run_tool(anon(), &call("{ basket { count } }", Some(&session)))
+        .run_tool(
+            anon(),
+            &gql_call("{ basket { count } }", json!({}), ui.clone()),
+        )
         .await;
-    assert_eq!(
-        seen.structured_content.as_ref().unwrap()["view"],
-        Value::Null,
-        "the app's own calls draw nothing"
-    );
     assert_eq!(answer(&seen)["data"]["basket"]["count"], 1);
     // Someone else can't, even knowing the id.
     let stranger = Caller {
@@ -879,94 +945,29 @@ async fn the_app_reaches_its_conversations_basket_and_no_one_elses() {
         card: Ok(None),
     };
     let theirs = app
-        .run_tool(stranger, &call("{ basket { count } }", Some(&session)))
+        .run_tool(stranger, &gql_call("{ basket { count } }", json!({}), ui))
         .await;
     assert_eq!(answer(&theirs)["data"]["basket"]["count"], 0);
 }
 
+/// A card on screen follows its round: what `spoons` does in it goes to the card, and wakes it, from the moment
+/// `spoons_app` puts it up until it leaves the screen; a number from another lifetime counts for nothing.
 #[tokio::test]
-async fn each_card_the_model_puts_up_is_the_newest_and_wakes_the_older_ones() {
+async fn a_card_on_screen_follows_its_round() {
     let h = harness().await;
-    let call = |query: &str, ui: Value| -> crate::mcp::GraphqlRequest {
-        serde_json::from_value(json!({ "query": query, "ui": ui })).unwrap()
-    };
-    let shown =
-        |r: &rmcp::model::CallToolResult| r.structured_content.as_ref().unwrap()["shown"].clone();
+    let app = json!({ "view": "NONE" });
     let add = format!(
         "mutation {{ basketAdd(pub: 254, table: 4, productId: \"{ABBOT}\") {{ success }} }}"
     );
-    let first = h.spoons.run_tool(caller(), &call(&add, json!(null))).await;
-    assert_eq!(shown(&first), 1);
-    let session = first.structured_content.unwrap()["session"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    // Nothing to show, or the app's own call: no card, so nothing folds.
-    let time = h
-        .spoons
-        .run_tool(caller(), &call("{ now { time } }", json!(null)))
-        .await;
-    assert_eq!(shown(&time), Value::Null);
-    let app = json!({ "view": "NONE", "session": session });
-    let own = h
-        .spoons
-        .run_tool(caller(), &call("{ basket { count } }", app.clone()))
-        .await;
-    assert_eq!(shown(&own), Value::Null);
-
-    // The first card waits on the basket; the model's next card wakes it, though the basket hasn't changed.
-    let wait = "query($v: Int!) { basket(changedFrom: $v, shownFrom: 1, waitSecs: 20) { shown } }";
-    let wait_call: crate::mcp::GraphqlRequest = serde_json::from_value(
-        json!({ "query": wait, "variables": "{\"v\": 1}", "ui": app.clone() }),
-    )
-    .unwrap();
-    let waiting = h.spoons.run_tool(caller(), &wait_call);
-    let quote = async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        h.spoons
-            .run_tool(
-                caller(),
-                &call("mutation { quote { quote { id } } }", json!(null)),
-            )
-            .await
+    let note = |r: &rmcp::model::CallToolResult| {
+        answer(r)["extensions"]["app"].as_str().unwrap().to_owned()
     };
-    let (woken, quoted) = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(waiting, quote)
-    })
-    .await
-    .expect("the wait should end when a newer card goes up");
-    assert_eq!(shown(&quoted), 2);
-    assert_eq!(answer(&woken)["data"]["basket"]["shown"], 2);
-    // Each quote remembers its newest card, so a receipt folds only for a newer card about its own round.
-    let id = answer(&quoted)["data"]["quote"]["quote"]["id"].clone();
-    let q = "query($q: ID!) { basket { shownFor(quote: $q) none: shownFor(quote: \"nope\") } }";
-    let asked: crate::mcp::GraphqlRequest = serde_json::from_value(
-        json!({ "query": q, "variables": json!({ "q": id }).to_string(), "ui": app }),
-    )
-    .unwrap();
-    let seen = h.spoons.run_tool(caller(), &asked).await;
-    assert_eq!(
-        answer(&seen)["data"]["basket"],
-        json!({ "shownFor": 2, "none": 0 })
-    );
-}
-
-/// A card on screen takes the model's next result over, so one app moves on with the order; a call's own card
-/// takes it when no card is on screen, or the one that was has left or is from another lifetime.
-#[tokio::test]
-async fn a_card_on_screen_takes_the_next_result_over() {
-    let h = harness().await;
-    let call = |query: &str, ui: Value| -> crate::mcp::GraphqlRequest {
-        serde_json::from_value(json!({ "query": query, "ui": ui })).unwrap()
-    };
-    let structured = |r: &rmcp::model::CallToolResult| r.structured_content.clone().unwrap();
-    let card = |vars: Value| -> crate::mcp::GraphqlRequest {
-        serde_json::from_value(json!({
-            "query": "query($c: Int!, $of: ID!, $away: Boolean! = false) { basket(card: $c, cardOf: $of, away: $away) { epoch } }",
-            "variables": vars.to_string(),
-            "ui": { "view": "NONE" },
-        }))
-        .unwrap()
+    let check = |card: u64, of: &str, round: &str, away: bool| {
+        gql_call(
+            "query($c: Int!, $of: ID!, $r: ID!, $away: Boolean!) { basket(card: $c, cardOf: $of, cardRound: $r, away: $away) { version } }",
+            json!({ "c": card, "of": of, "r": round, "away": away }),
+            json!({ "view": "NONE" }),
+        )
     };
     // An empty basket costs nothing, not "-0.00".
     let empty = h
@@ -974,66 +975,114 @@ async fn a_card_on_screen_takes_the_next_result_over() {
         .await;
     assert_eq!(empty["basket"]["menuTotal"]["formatted"], "£0.00");
 
-    let menu = h
+    let first = h
         .spoons
-        .run_tool(
-            caller(),
-            &call("{ pub(ref: 254) { menu { totalCount } } }", json!(null)),
-        )
+        .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
         .await;
-    assert_eq!(structured(&menu)["shown"], 1);
-    assert_eq!(
-        structured(&menu)["shownBy"],
-        1,
-        "nothing on screen: the call's own card shows it"
+    assert!(note(&first).starts_with("No Wetherspoon's app"));
+    let card = h
+        .spoons
+        .run_app(&caller(), &app_call(json!({ "screen": "BASKET" })));
+    let card = card.structured_content.unwrap();
+    let (epoch, round) = (
+        card["session"].as_str().unwrap(),
+        card["round"].as_str().unwrap(),
     );
-    let epoch = structured(&menu)["session"].as_str().unwrap().to_owned();
+    assert_eq!(card["shown"], 1);
 
-    // A number from another lifetime counts for nothing.
+    // Put up, it takes what comes next before it has loaded and checked in.
+    let at_once = h
+        .spoons
+        .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
+        .await;
+    assert_eq!(
+        note(&at_once),
+        "The Wetherspoon's app on screen now shows the basket."
+    );
+
+    // Off the screen, it takes nothing; nor does a number from another lifetime.
+    h.spoons
+        .run_tool(caller(), &check(1, epoch, round, true))
+        .await;
+    let away = h
+        .spoons
+        .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
+        .await;
+    assert!(note(&away).starts_with("No Wetherspoon's app"));
+    h.spoons
+        .run_tool(caller(), &check(1, "gone", round, false))
+        .await;
     let stale = h
         .spoons
-        .run_tool(caller(), &card(json!({ "c": 1, "of": "gone" })))
+        .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
         .await;
-    assert_eq!(answer(&stale)["data"]["basket"]["epoch"], epoch.as_str());
-    let add = format!(
-        "mutation {{ basketAdd(pub: 254, table: 4, productId: \"{ABBOT}\") {{ success }} }}"
-    );
-    let own = h.spoons.run_tool(caller(), &call(&add, json!(null))).await;
-    assert_eq!(structured(&own)["shownBy"], 2);
+    assert!(note(&stale).starts_with("No Wetherspoon's app"));
 
-    // The menu's card, on screen, checks in: the next result is handed to it.
+    // Back on screen, it's handed what's done, and its wait on the basket wakes for it.
     h.spoons
-        .run_tool(caller(), &card(json!({ "c": 1, "of": epoch })))
+        .run_tool(caller(), &check(1, epoch, round, false))
         .await;
-    let added = h.spoons.run_tool(caller(), &call(&add, json!(null))).await;
-    assert_eq!(structured(&added)["shown"], 3);
-    assert_eq!(
-        structured(&added)["shownBy"],
-        1,
-        "the card on screen takes it"
+    let version = h.run("{ basket { version } }", json!({})).await["basket"]["version"].clone();
+    let wait = gql_call(
+        "query($v: Int!, $r: ID!) { basket(changedFrom: $v, shownFrom: 2, waitSecs: 20) { shown shownIn(round: $r) shownByIn(round: $r) shownViewIn(round: $r) } }",
+        json!({ "v": version, "r": round }),
+        app.clone(),
     );
-    let app = json!({ "view": "NONE" });
-    let seen = h
+    let waiting = h.spoons.run_tool(caller(), &wait);
+    let adding = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        h.spoons
+            .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
+            .await
+    };
+    let (woken, added) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(waiting, adding)
+    })
+    .await
+    .expect("the card's wait should end when it's handed something");
+    assert_eq!(
+        note(&added),
+        "The Wetherspoon's app on screen now shows the basket."
+    );
+    let seen = &answer(&woken)["data"]["basket"];
+    assert_eq!(seen["shown"], 3);
+    assert_eq!(seen["shownIn"], 3);
+    assert_eq!(seen["shownByIn"], 1);
+    assert_eq!(seen["shownViewIn"]["view"]["screen"], "basket");
+
+    // Emptying the basket and starting again is the same order, in the same card.
+    h.spoons
+        .run_tool(
+            caller(),
+            &gql_call(
+                "mutation { basketClear { success } }",
+                json!({}),
+                json!(null),
+            ),
+        )
+        .await;
+    assert_eq!(
+        h.run("{ basket { round } }", json!({})).await["basket"]["round"],
+        round
+    );
+    let again = h
         .spoons
-        .run_tool(
-            caller(),
-            &call("{ basket { shown shownBy shownView } }", app),
-        )
+        .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
         .await;
     assert_eq!(
-        answer(&seen)["data"]["basket"],
-        json!({ "shown": 3, "shownBy": 1, "shownView": { "view": structured(&added)["view"], "ui": structured(&added)["ui"] } })
+        note(&again),
+        "The Wetherspoon's app on screen now shows the basket."
     );
+}
 
-    // Once it has left the screen, the next result gets a card of its own.
-    h.spoons
-        .run_tool(
-            caller(),
-            &card(json!({ "c": 1, "of": epoch, "away": true })),
-        )
-        .await;
-    let again = h.spoons.run_tool(caller(), &call(&add, json!(null))).await;
-    assert_eq!(structured(&again)["shownBy"], 4);
+/// `spoons_app` refuses what it can't use rather than showing the wrong thing.
+#[test]
+fn spoons_app_takes_only_what_it_knows() {
+    let parse = |v: Value| serde_json::from_value::<crate::mcp::AppRequest>(v);
+    assert!(parse(json!({ "screen": "MENU", "kinds": ["CASK_ALE", "LAGER"] })).is_ok());
+    assert!(parse(json!({ "screen": "MENU", "kinds": ["ale"] })).is_err());
+    assert!(parse(json!({ "screen": "MENU", "ref": 254 })).is_err());
+    assert!(parse(json!({ "screen": "QUOTE", "quoteId": "abc" })).is_ok());
 }
 
 #[tokio::test]
@@ -1687,31 +1736,6 @@ async fn the_menu_as_markdown_for_the_pub_im_in() {
     let food = food["pub"]["menu"]["markdown"].as_str().unwrap();
     assert!(food.contains("\n## Pub classics\n"), "{food}");
     assert!(!food.contains("## Cask ales"), "{food}");
-}
-
-/// `pub { menu { markdown } }` names no pub; the app beside it still gets the conversation's.
-#[tokio::test]
-async fn the_app_finds_the_pub_im_in_without_a_ref() {
-    let h = harness().await;
-    let call = |query: &str| -> crate::mcp::GraphqlRequest {
-        serde_json::from_value(json!({ "query": query })).unwrap()
-    };
-    h.spoons
-        .run_tool(
-            caller(),
-            &call("mutation { setTable(pub: 254, table: 4) { success } }"),
-        )
-        .await;
-    let result = h
-        .spoons
-        .run_tool(caller(), &call("{ pub { menu { table markdown } } }"))
-        .await;
-    assert_eq!(answer(&result)["data"]["pub"]["menu"]["table"], 4);
-    let view = &result.structured_content.unwrap()["view"];
-    assert_eq!(view["screen"], "menu");
-    assert_eq!(view["pub"], 254);
-    // The table the chat set, so a tap in the app adds there.
-    assert_eq!(view["table"], 4);
 }
 
 /// Models pass `ui` the way they pass `variables`, as a JSON string; it reads the same as an object, and hints

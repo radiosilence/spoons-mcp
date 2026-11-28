@@ -132,8 +132,7 @@ impl QueryRoot {
             desc = "For the app: the card asking, on screen and taking results as they come."
         )]
         card: Option<u64>,
-        #[graphql(desc = "For the app: with `card`, take only results about this quote.")]
-        card_quote: Option<ID>,
+        #[graphql(desc = "For the app: with `card`, the round it shows.")] card_round: Option<ID>,
         #[graphql(
             desc = "For the app: with `card`, the `epoch` its number is from; any other is ignored."
         )]
@@ -151,8 +150,8 @@ impl QueryRoot {
         if let Some(card) = card {
             if away {
                 session.check_out(card);
-            } else {
-                session.check_in(card, card_quote.map(|q| q.0));
+            } else if let Some(round) = card_round {
+                session.check_in(card, round.0);
             }
         }
         if let Some(from) = changed_from {

@@ -41,9 +41,9 @@ being the cheapest tenth and F the dearest twentieth; pubs charging the same sha
 
 ## MCP server
 
-`spoons mcp` serves a GraphQL API over MCP, as two tools in the house style of its sibling servers:
-`spoons_schema` returns the SDL ([`crates/spoons-mcp/schema.graphql`](crates/spoons-mcp/schema.graphql)), and
-`spoons` runs a query or mutation, with variables as a JSON string. For Claude Code:
+`spoons mcp` serves a GraphQL API over MCP, in the house style of its sibling servers: `spoons_schema` returns the
+SDL ([`crates/spoons-mcp/schema.graphql`](crates/spoons-mcp/schema.graphql)), and `spoons` runs a query or mutation,
+with variables as a JSON string. A third tool, `spoons_app`, shows the app (below). For Claude Code:
 
 ```console
 $ claude mcp add spoons --env SPOONS_EMAIL=you@example.com -- spoons mcp
@@ -58,8 +58,10 @@ ABV, units, calories, taste notes and colour read from the menu's prose, the gue
 "Brewery - Beer" and never mention ale), and why anything that can't be ordered can't. A garden can be a sales area
 with its own menu and prices, which is why the table matters.
 
-Each MCP session has a basket on the server (`basketAdd`, `basketSet`, `basketRemove`, `basketClear`,
-`basketFromQuote` for "same again", `setTable`), so the model and anything rendering the results share one. `quote`
+Each person has a basket on the server (`basketAdd`, `basketSet`, `basketRemove`, `basketClear`,
+`basketFromQuote` for "same again", `setTable`), so the model and the app share one. It's kept in memory per
+receipt address (the gateway's `X-Spoons-Email`), since a gateway can give every call an MCP session of its own;
+without one, per MCP session. It starts afresh after twelve idle hours, and a restart forgets it. `quote`
 prices the basket, or explicit items, at the till for a table and changes nothing. Nothing is quoted without a table,
 and the server never picks one. `pay`, `cancelOrder` and `sendDuplicate` are PREVIEW then CONFIRM: PREVIEW changes
 nothing and returns a token bound to its arguments, CONFIRM spends it, and the server instructions tell the model
@@ -82,15 +84,20 @@ mutation { pay(quoteId: "d44e019b7a8e", action: CONFIRM, confirmationToken: "…
 ### The app
 
 Hosts that support [MCP Apps](https://modelcontextprotocol.io/extensions/apps) (Claude, ChatGPT, VS Code, Goose)
-show a Wetherspoon's app beside `spoons` results: a pub picker, the menu (kind tabs, an instant filter, the guest
+can show a Wetherspoon's app: a pub picker, the menu (kind tabs, an instant filter, the guest
 ales picked out with their colour, strength and notes, sizes and prices to tap), the basket with the table big and
 editable, the quote with any till-versus-menu difference, and the order as it goes through. The conversation stays the
 interface; the app is an extra, and every result reads on its own as text.
 
-The tool links to `ui://spoons/app.html` (`text/html;profile=mcp-app`, with a CSP that allows no network at all), and
-each result carries `structuredContent`: the GraphQL response plus the screen that fits it, worked out from the
-operation. The model can steer it with the tool's `ui` argument (`view`, `focus`, `highlight`). The app reads and
-changes things only through the same `spoons` tool and GraphQL, tells the model what the user did there
+Hosts draw a frame for every call to a tool linked to an app, wanted or not, so only `spoons_app` is linked to
+`ui://spoons/app.html` (`text/html;profile=mcp-app`, with a CSP that allows no network at all); `spoons` draws
+nothing, and the work in between shows as plain tool calls. `spoons_app` puts up a card for one round (one order,
+from the first thing chosen until it's paid for): pubs, the menu (`focus`, `highlight`), the
+basket, a quote or an order, with the conversation's pub, table and latest quote filled in. While it's on screen
+the card checks in on its basket long-poll, and what the model then does with `spoons` in that round is handed to
+it and shown in place; each `spoons` result says in `extensions.app` whether a card on screen now shows it, so the
+model calls `spoons_app` only when none does. A new round gets a new card, and the last round's stays as it was. The
+app reads and changes things only through the same `spoons` tool and GraphQL, tells the model what the user did there
 (`ui/update-model-context`), watches the basket so the model's changes show up, and can post "quote ready, pay?" into
 the chat. It never sends a CONFIRM: paying stays in the conversation.
 
