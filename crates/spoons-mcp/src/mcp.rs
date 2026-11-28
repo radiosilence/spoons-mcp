@@ -38,10 +38,30 @@ const CARD_HEADERS: [&str; 4] = [
     "x-spoons-card-name",
 ];
 
-pub const INSTRUCTIONS: &str = "Wetherspoon's order-and-pay, as a GraphQL API: find a pub, read its menu and order \
-food and drink to a table. Read the schema once with `spoons_schema`, then query and mutate with `spoons`. Variables \
-go as a JSON string.\n\n\
-Ordering: find the pub (`pubs(query:)`, or `pubs(near:)` nearest first), read what's on \
+pub const INSTRUCTIONS: &str = "Wetherspoon's order-and-pay: find a pub, read its menu and order food and drink to \
+a table. Three tools: `spoons_schema` gives the GraphQL schema (read it once); `spoons` runs queries and mutations, \
+and is how everything is looked up and done, drawing nothing; `spoons_app` shows the user the Wetherspoon's app, in \
+hosts that show apps. Variables go as a JSON string.\n\n\
+The flow, when the user wants something:\n\
+1. Work the order out with `spoons`: the pub, the table, the things they asked for, into the basket, then `quote`, \
+which prices it at the till. Ask only what you can't work out (no table given yet, a pub you can't tell); if they \
+have to choose a pub, show them the choices with `spoons_app` PUBS.\n\
+2. Show them the order: call `spoons_app` with `{\"screen\": \"QUOTE\"}` straight after the `quote`, and say the \
+lines, table and total in a sentence, ending with something like \"tap Confirm payment, or say yes\". The card is \
+the order: they check it and pay from it.\n\
+3. Keep it current: while it's quoted, every change they ask for (add, remove, swap, another table) is a basket \
+change and then `quote` again, so the card on screen shows the new order and total. Don't put up another card for \
+it.\n\
+4. Paying: a tap on the card's Confirm payment pays (it reaches you as context: don't pay again, follow with `order` \
+if they ask how it's going), or a yes in the chat, which is `pay` PREVIEW then CONFIRM with `spoons` (below). The \
+card follows the payment by itself.\n\
+5. The next order is a new round: work it out the same way and show its quote with `spoons_app` again. The pub and \
+table carry over.\n\
+When they're browsing rather than ordering (\"what's on?\", \"what ales have they got?\"), `spoons_app` MENU shows \
+the menu, with `focus` or `highlight` for what they asked about. Don't call `spoons_app` for each step: once a card is \
+up it follows what you do with `spoons`, and each `spoons` response's `extensions.app` says whether the card on \
+screen now shows it or which screen to put up. Keep replies readable without the app: not every host shows it.\n\n\
+Ordering in detail: find the pub (`pubs(query:)`, or `pubs(near:)` nearest first), read what's on \
 (`pub(ref:) { menu(table:) { sections { label products { id name abv portions { name price { formatted } } } } } }`; \
 `guestAles` for the guest casks, which are named \"Brewery - Beer\" and have no \"ale\" in the name; \
 `products(search:)` to find one thing, `categories` and `products(category:)` for the pub's own menu sections), build the basket (`basketAdd`, `basketSet`, `basketRemove`, `setTable`), \
@@ -88,15 +108,9 @@ history beyond that, so take the pub, table and usual order from this conversati
 The till's price is what's charged; when it differs from the menu (`differsFromMenu`), say so. A pub's menu is read \
 once per area per day, after which searching and filtering it are free; field descriptions say what the rest costs. \
 `now` gives the time in London for free.\n\n\
-Hosts that show apps can show the Wetherspoon's app: `spoons_app` puts it up (pubs to choose from, the menu, \
-the basket, a quote, an order), and while it's on screen it follows the order as you work with `spoons`: a result \
-says in `extensions.app` whether the app on screen now shows it. So `spoons` does the work and draws nothing, and \
-`spoons_app` is for when there's something the user should see and no app is on screen for it: typically the pubs \
-to pick from, the menu when they're browsing, the quote before they pay. Once per order is usually enough; a new \
-order gets a new one. The user can also build the basket and pay there, with the quote's \"Confirm payment\" button; \
-that's a shortcut, not the only way, and a yes in the chat is just as good. What they do there reaches you as \
-context: if they've paid in the app, don't pay that quote again or quote the same round again, follow it with \
-`order`. Keep the reply readable without the app: not every host shows it.";
+In the app the user can also build the basket and pay, with the quote's \"Confirm payment\" button; that's a \
+shortcut, not the only way, and a yes in the chat is just as good. What they do there reaches you as context: if \
+they've paid in the app, don't pay that quote again or quote the same round again, follow it with `order`.";
 
 #[derive(Clone)]
 pub struct Spoons {
@@ -287,11 +301,12 @@ impl Spoons {
                 let note = match session
                     .hand_off(round, serde_json::json!({ "view": view, "ui": {} }))
                 {
-                    Some(_) => format!("The Wetherspoon's app on screen now shows {what}."),
-                    None => format!(
-                        "No Wetherspoon's app is on screen for this order. Where the host shows apps and the user \
-                         should see {what}, call `spoons_app`."
+                    Some(_) if view["screen"] == "basket" => format!(
+                        "The Wetherspoon's app on screen now shows {what}. If the order was quoted, `quote` again \
+                         so the card shows the new order and total, with its Confirm payment button."
                     ),
+                    Some(_) => format!("The Wetherspoon's app on screen now shows {what}."),
+                    None => no_app_note(&view, what),
                 };
                 body["extensions"]["app"] = serde_json::json!(note);
             }
@@ -385,6 +400,29 @@ impl Spoons {
     }
 }
 
+/// What a `spoons` result tells the model when no card is on screen for it. A quote, an order and a choice of pubs
+/// are what the user acts on, so those say to show them now; a basket or a menu only that it can.
+fn no_app_note(view: &serde_json::Value, what: &str) -> String {
+    let screen = view["screen"].as_str().unwrap_or_default();
+    let now = |why: &str| {
+        format!(
+            "No Wetherspoon's app is on screen for this. Show the user {what} now: call `spoons_app` with \
+             {{\"screen\": \"{}\"}}. {why} (Hosts that don't show apps show nothing; say it in words too.)",
+            screen.to_uppercase()
+        )
+    };
+    match screen {
+        "quote" => now("It's the card they check and pay from."),
+        "order" => now("It follows the payment and the order as they go through."),
+        "pubs" => now("They pick the pub from it."),
+        _ => format!(
+            "No Wetherspoon's app is on screen for this. If the user would want to see {what}, call `spoons_app` with \
+             {{\"screen\": \"{}\"}}.",
+            screen.to_uppercase()
+        ),
+    }
+}
+
 /// Fills in what a view left to the conversation: its pub, and a menu's table when it's at that pub.
 fn fill_in(session: &Session, mut view: serde_json::Value) -> serde_json::Value {
     let basket = session.basket();
@@ -459,7 +497,11 @@ impl Spoons {
                        food) with prices for a table, keep a basket, price it at the till, and pay, cancel or track \
                        an order. To pay, on the user's yes, call `pay` PREVIEW then CONFIRM: the server enters \
                        the saved card itself, so you never handle card details. The pub and table stick once \
-                       given. It draws nothing: to show the user the app, call `spoons_app`. Get the schema from \
+                       given. This tool draws nothing; the Wetherspoon's app is shown with `spoons_app`. After a \
+                       `quote`, call `spoons_app` with `{\"screen\": \"QUOTE\"}` so the user sees the order \
+                       and can pay with a tap; after any change to a quoted order, `quote` again and the card \
+                       updates; likewise PUBS when they must choose a pub, and MENU when they ask \
+                       what's on. Each response's `extensions.app` says when to. Get the schema from \
                        `spoons_schema` first. Variables are a JSON string.",
         // Not marked destructive: most calls read the menu or change the conversation's own basket, and hosts
         // ask the user before every call to a destructive tool. What does reach the pub (pay, cancelOrder,
