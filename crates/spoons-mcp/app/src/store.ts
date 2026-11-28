@@ -189,6 +189,15 @@ export async function quote(): Promise<Quote | null> {
  * as a question, which goes to the chat rather than being answered here. */
 export async function payNow(q: Quote): Promise<PayLike | null> {
   set({ busy: true });
+  const before = state.receipt;
+  // A payment that didn't start leaves the card what it was, unless its quote has since been seen paying.
+  const undo = () => {
+    const seen = state.quoteStatus;
+    if (state.receipt === q.id && !(seen?.id === q.id && seen.status !== "NOT_STARTED")) {
+      set({ receipt: before });
+      decide();
+    }
+  };
   try {
     const { pay: preview } = await gql<{ pay: PayLike }>(Q.PAY_PREVIEW, { id: q.id });
     if (!preview.success || !preview.confirmationToken) {
@@ -196,11 +205,13 @@ export async function payNow(q: Quote): Promise<PayLike | null> {
       return preview;
     }
     // The tap makes this card the round's receipt, even if a newer card lands before the payment answers.
-    if (!state.receipt) set({ receipt: q.id });
+    set({ receipt: q.id });
     const { pay } = await gql<{ pay: PayLike }>(Q.PAY_CONFIRM, { id: q.id, token: preview.confirmationToken });
     if (pay.question) {
+      undo();
       void say(`About quote ${q.id}: ${pay.question}`);
     } else if (!pay.success) {
+      undo();
       toast(pay.error ?? "The payment didn’t start.", "bad");
     } else if (pay.paymentPage && (pay.status === "PENDING" || pay.status === "PREPARING") && !pay.card) {
       void openLink(pay.paymentPage);
@@ -214,6 +225,7 @@ export async function payNow(q: Quote): Promise<PayLike | null> {
     );
     return pay;
   } catch (e) {
+    undo();
     toast(String((e as Error).message ?? e), "bad");
     return null;
   } finally {
@@ -225,7 +237,8 @@ export async function payNow(q: Quote): Promise<PayLike | null> {
 export function noteQuote(id: string, status: OrderStatus) {
   const was = state.quoteStatus;
   if (was?.id === id && was.status === status) return;
-  set({ quoteStatus: { id, status }, ...(status !== "NOT_STARTED" && !state.receipt ? { receipt: id } : {}) });
+  // The latest round paid from this card is the one it's the receipt of.
+  set({ quoteStatus: { id, status }, ...(status !== "NOT_STARTED" ? { receipt: id } : {}) });
   decide();
 }
 
