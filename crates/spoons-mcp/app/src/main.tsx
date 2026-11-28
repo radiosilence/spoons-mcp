@@ -1,10 +1,10 @@
 import { render } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect } from "preact/hooks";
 import { app, applyHost, setSession } from "./bridge";
-import { back, set, useStore, watchBasket } from "./store";
+import { back, fold, set, useStore, watchBasket } from "./store";
 import "./styles.css";
 import type { Hints, View } from "./types";
-import { Icon, Pouring } from "./ui";
+import { Icon } from "./ui";
 import { BasketView } from "./views/BasketView";
 import { MenuView } from "./views/MenuView";
 import { Pubs } from "./views/Pubs";
@@ -14,6 +14,8 @@ interface Structured {
   view?: View | null;
   ui?: Hints | null;
   session?: string;
+  /** This card's place among the cards the conversation's results have put up. */
+  shown?: number | null;
 }
 
 /** Results about money or a basket are small; lists and menus deserve the room. */
@@ -23,34 +25,27 @@ function compactByDefault(view: View | null, hints: Hints): boolean {
   return view?.screen === "basket";
 }
 
-// Handlers go on before connecting, so the first result isn't missed.
-let waiting = true;
-app.ontoolinput = () => {
-  waiting = true;
-};
+// Handlers go on before connecting, so the first result isn't missed. Until it comes the card draws nothing: most
+// calls (the schema, a search, the time) have nothing to show, and a placeholder that appears only to vanish is
+// what made a round of calls flicker.
 app.ontoolresult = (result) => {
-  waiting = false;
   const s = (result.structuredContent ?? {}) as Structured;
   setSession(s.session);
   const hints = s.ui ?? {};
   const view = s.view ?? null;
-  set({ view, hints, compact: compactByDefault(view, hints), history: [] });
+  if (!view) return fold();
+  set({ view, hints, compact: compactByDefault(view, hints), history: [], seq: s.shown ?? null });
 };
-app.ontoolcancelled = () => {
-  waiting = false;
-  set({ view: null });
-};
+app.ontoolcancelled = () => fold();
 app.onhostcontextchanged = (ctx) => applyHost({ ...app.getHostContext(), ...ctx });
 
 function Root() {
   const { view, hints, compact, toast, history } = useStore();
-  const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     const stop = new AbortController();
     app.connect().then(() => {
       applyHost(app.getHostContext());
-      setConnected(true);
       void watchBasket(stop.signal);
     }, console.error);
     app.onteardown = async () => {
@@ -62,10 +57,7 @@ function Root() {
     return () => stop.abort();
   }, []);
 
-  if (!view) {
-    // Nothing to show for this call (the time, the schema), or still waiting for the result.
-    return connected && waiting ? <Pouring /> : null;
-  }
+  if (!view) return null;
 
   const screen = (() => {
     switch (view.screen) {

@@ -124,12 +124,28 @@ impl QueryRoot {
         )]
         changed_from: Option<u64>,
         #[graphql(default = 20)] wait_secs: u64,
+        #[graphql(desc = "For the app: also answer when `shown` passes this.")] shown_from: Option<
+            u64,
+        >,
     ) -> Basket {
         let session = ctx.data_unchecked::<Arc<Session>>();
         if let Some(from) = changed_from {
             let mut watch = session.watch();
+            let mut shown = session.watch_shown();
             let wait = Duration::from_secs(wait_secs.min(25));
-            let _ = tokio::time::timeout(wait, watch.wait_for(|v| *v != from)).await;
+            let newer = async {
+                match shown_from {
+                    Some(seq) => drop(shown.wait_for(|s| s.seq > seq).await),
+                    None => std::future::pending().await,
+                }
+            };
+            let _ = tokio::time::timeout(wait, async {
+                tokio::select! {
+                    _ = watch.wait_for(|v| *v != from) => {}
+                    () = newer => {}
+                }
+            })
+            .await;
         }
         Basket {
             basket: session.basket(),

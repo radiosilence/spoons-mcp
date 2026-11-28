@@ -2,7 +2,7 @@
 // change the user makes is told to the model.
 
 import { useEffect, useState } from "preact/hooks";
-import { gql, openLink, say, tellModel } from "./bridge";
+import { app, gql, openLink, say, tellModel } from "./bridge";
 import * as Q from "./queries";
 import type { Basket, Hints, OptionPick, PayLike, Portion, Product, Quote, View } from "./types";
 
@@ -16,6 +16,12 @@ export interface State {
   toast: { text: string; tone: "ok" | "bad" } | null;
   /** Screens the user has moved through in the app, for the back button. */
   history: View[];
+  /** This card's place among the cards the model's results have put up, when it is one. */
+  seq: number | null;
+  /** A newer card has taken over from this one, which shows nothing more. */
+  gone: boolean;
+  /** The quote this card shows once paying has started: a receipt, kept when later cards are about other rounds. */
+  settled: string | null;
 }
 
 let state: State = {
@@ -26,6 +32,9 @@ let state: State = {
   busy: false,
   toast: null,
   history: [],
+  seq: null,
+  gone: false,
+  settled: null,
 };
 
 const listeners = new Set<() => void>();
@@ -199,6 +208,28 @@ export async function payNow(q: Quote): Promise<PayLike | null> {
   }
 }
 
+export function settle(quoteId: string) {
+  if (state.settled !== quoteId) set({ settled: quoteId });
+}
+
+/** Folds this card away for good: nothing to show, or a newer card has taken over. The host is asked to remove it,
+ * and where it won't, the card is drawn at no height. */
+export function fold() {
+  if (state.gone) return;
+  set({ gone: true, view: null, toast: null });
+  void app.requestTeardown().catch(() => {});
+}
+
+/** Each of the model's results that shows something puts up a card of its own, so a round that takes a few calls
+ * (add, quote, pay, follow the order) would leave a stack of them. The newest one stands; an older one folds away,
+ * unless it's the receipt of a round that newer card isn't about. */
+function superseded(basket: Basket) {
+  const { seq, settled, gone } = state;
+  if (gone || seq == null || basket.shown <= seq) return;
+  if (settled && basket.shownQuote !== settled) return;
+  fold();
+}
+
 /** Whether this app is in the viewport. Many may be in a long conversation; only the ones in view keep watching,
  * so they don't hold the host's connections to the server open. */
 let onScreen = true;
@@ -207,30 +238,41 @@ const seen = new IntersectionObserver((entries) => {
 });
 seen.observe(document.documentElement);
 
-/** Keeps the basket current while the app is on screen, whoever changes it. */
+/** Keeps the basket current while the app is on screen, whoever changes it, and notices when a newer card takes
+ * over. Off screen it only looks in now and then, so a card scrolled away has folded by the time it's back. */
 export async function watchBasket(signal: AbortSignal) {
-  try {
+  let checked = 0;
+  const look = async () => {
+    checked = Date.now();
     const { basket } = await gql<{ basket: Basket }>(Q.BASKET);
     newBasket(basket);
+    superseded(basket);
+  };
+  try {
+    await look();
   } catch {
     /* the loop tries again */
   }
   let failures = 0;
-  while (!signal.aborted) {
+  while (!signal.aborted && !state.gone) {
     if (document.hidden || !onScreen) {
+      if (!document.hidden && Date.now() - checked > 10_000) await look().catch(() => {});
       await new Promise((r) => setTimeout(r, 1500));
       continue;
     }
     const asked = Date.now();
     const had = state.basket?.version ?? 0;
+    const shown = state.basket?.shown ?? state.seq ?? 0;
     try {
-      const { basket } = await gql<{ basket: Basket }>(Q.BASKET_WAIT, { v: had });
+      const { basket } = await gql<{ basket: Basket }>(Q.BASKET_WAIT, { v: had, shown });
+      checked = Date.now();
+      superseded(basket);
       // A version behind ours means the server started afresh (a new release, a lost session): take its word.
       if (basket.version < had) set({ basket });
       else newBasket(basket);
       failures = 0;
       // Answered at once without a change: don't spin.
-      if (basket.version === had && Date.now() - asked < 1000) await new Promise((r) => setTimeout(r, 3000));
+      if (basket.version === had && basket.shown === shown && Date.now() - asked < 1000) await new Promise((r) => setTimeout(r, 3000));
     } catch {
       failures++;
       await new Promise((r) => setTimeout(r, Math.min(30_000, 1000 * 2 ** failures)));

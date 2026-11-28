@@ -867,6 +867,64 @@ async fn the_app_reaches_its_conversations_basket_and_no_one_elses() {
 }
 
 #[tokio::test]
+async fn each_card_the_model_puts_up_is_the_newest_and_wakes_the_older_ones() {
+    let h = harness().await;
+    let call = |query: &str, ui: Value| -> crate::mcp::GraphqlRequest {
+        serde_json::from_value(json!({ "query": query, "ui": ui })).unwrap()
+    };
+    let shown =
+        |r: &rmcp::model::CallToolResult| r.structured_content.as_ref().unwrap()["shown"].clone();
+    let add = format!(
+        "mutation {{ basketAdd(pub: 254, table: 4, productId: \"{ABBOT}\") {{ success }} }}"
+    );
+    let first = h.spoons.run_tool(caller(), &call(&add, json!(null))).await;
+    assert_eq!(shown(&first), 1);
+    let session = first.structured_content.unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Nothing to show, or the app's own call: no card, so nothing folds.
+    let time = h
+        .spoons
+        .run_tool(caller(), &call("{ now { time } }", json!(null)))
+        .await;
+    assert_eq!(shown(&time), Value::Null);
+    let app = json!({ "view": "NONE", "session": session });
+    let own = h
+        .spoons
+        .run_tool(caller(), &call("{ basket { count } }", app.clone()))
+        .await;
+    assert_eq!(shown(&own), Value::Null);
+
+    // The first card waits on the basket; the model's next card wakes it, though the basket hasn't changed.
+    let wait = "query($v: Int!) { basket(changedFrom: $v, shownFrom: 1, waitSecs: 20) { shown shownQuote } }";
+    let wait_call: crate::mcp::GraphqlRequest =
+        serde_json::from_value(json!({ "query": wait, "variables": "{\"v\": 1}", "ui": app }))
+            .unwrap();
+    let waiting = h.spoons.run_tool(caller(), &wait_call);
+    let quote = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        h.spoons
+            .run_tool(
+                caller(),
+                &call("mutation { quote { quote { id } } }", json!(null)),
+            )
+            .await
+    };
+    let (woken, quoted) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(waiting, quote)
+    })
+    .await
+    .expect("the wait should end when a newer card goes up");
+    assert_eq!(shown(&quoted), 2);
+    let id = answer(&quoted)["data"]["quote"]["quote"]["id"].clone();
+    assert_eq!(
+        answer(&woken)["data"]["basket"],
+        json!({ "shown": 2, "shownQuote": id })
+    );
+}
+
+#[tokio::test]
 async fn quotes_items_by_a_sizes_name_as_well_as_its_label() {
     let h = harness().await;
     // Wine labels carry calories and units; people (and models) say "250ml glass".

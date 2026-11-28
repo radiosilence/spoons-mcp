@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { gql, openLink } from "../bridge";
 import * as Q from "../queries";
-import { payNow } from "../store";
+import { payNow, settle } from "../store";
 import type { Order, OrderStatus, PayLike, Quote } from "../types";
 import { Icon, Pouring } from "../ui";
 
@@ -76,6 +76,12 @@ export function QuoteView({
       stop = true;
     };
   }, [quoteId, started]);
+
+  // Once paying has started, this card is the round's receipt.
+  const known = order?.status ?? result?.status ?? quote?.status;
+  useEffect(() => {
+    if (quoteId && known && known !== "NOT_STARTED") settle(quoteId);
+  }, [quoteId, known]);
 
   if (error) return <p class="error">{error}</p>;
   if (!quote) return <Pouring label="Asking the till…" />;

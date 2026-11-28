@@ -35,12 +35,12 @@ export const MENU = `query($ref: Int!, $table: Int, $kinds: [Kind!]) { pub(ref: 
 export const MENU_KINDS = `query($ref: Int!, $table: Int, $kinds: [Kind!]) { pub(ref: $ref) {
   menu(table: $table) { sections(kinds: $kinds) { kind label count products { ${PRODUCT} } } } } }`;
 
-export const BASKET_FIELDS = `version table count ready summary menuTotal ${MONEY} pub { ref name }
+export const BASKET_FIELDS = `version shown shownQuote table count ready summary menuTotal ${MONEY} pub { ref name }
   lines { id productId name portion quantity options includedWith kind colour { hex label } unitPrice ${MONEY} lineTotal ${MONEY} note }`;
 
 export const BASKET = `{ basket { ${BASKET_FIELDS} } }`;
 
-export const BASKET_WAIT = `query($v: Int!) { basket(changedFrom: $v, waitSecs: 8) { ${BASKET_FIELDS} } }`;
+export const BASKET_WAIT = `query($v: Int!, $shown: Int) { basket(changedFrom: $v, shownFrom: $shown, waitSecs: 8) { ${BASKET_FIELDS} } }`;
 
 const QUOTE_FIELDS = `id pubRef pubName table total ${MONEY} menuTotal ${MONEY} savings ${MONEY} differsFromMenu
   status summary lines { productId name portion quantity description deal tillPrice ${MONEY} menuPrice ${MONEY} }`;

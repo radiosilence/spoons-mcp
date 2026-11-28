@@ -56,6 +56,14 @@ type Basket {
 	"""
 	version: Int!
 	"""
+	For the app: how many cards results have put on screen. Not for the model.
+	"""
+	shown: Int!
+	"""
+	For the app: the quote the newest card is about. Not for the model.
+	"""
+	shownQuote: ID
+	"""
 	Ready to quote: something in it, a table set, and every line on that table's menu.
 	"""
 	ready: Boolean!
@@ -1084,7 +1092,11 @@ type QueryRoot {
 		"""
 		Wait up to this many seconds (at most 25) for the basket to change from this `version` before answering. For a view keeping itself current; the model has no reason to wait.
 		"""
-		changedFrom: Int,		waitSecs: Int! = 20
+		changedFrom: Int,		waitSecs: Int! = 20,
+		"""
+		For the app: also answer when `shown` passes this.
+		"""
+		shownFrom: Int
 	): Basket!
 	"""
 	A quote by id. Free: quotes are kept by this server.
