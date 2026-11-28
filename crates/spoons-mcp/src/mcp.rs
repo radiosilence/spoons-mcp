@@ -379,7 +379,6 @@ impl Spoons {
             "ui": hints,
             "session": session.id,
             "shown": seq,
-            "shownBy": seq,
             "round": round,
         }));
         result

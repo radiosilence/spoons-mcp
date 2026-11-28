@@ -112,8 +112,8 @@ pub struct State {
     pub basket: Basket,
     /// Quote ids made in this session, oldest first.
     pub quotes: Vec<String>,
-    /// The round being ordered: one order, from the first thing chosen until it's paid for or the basket is
-    /// emptied. The app shows a round in one card.
+    /// The round being ordered: one order, from the first thing chosen until it's paid for. The app shows a round
+    /// in one card.
     pub round: String,
     /// The round each quote was made in.
     pub quote_rounds: HashMap<String, String>,
@@ -141,8 +141,8 @@ pub struct Session {
     version: watch::Sender<u64>,
     /// What's been put on screen, so a card can follow its round and an older card for it can fold away.
     shown: watch::Sender<Shown>,
-    /// The card on screen that's taking its round's results as they come, and when it last checked in.
-    live: Mutex<Option<Live>>,
+    /// Each round's card on screen, taking its results as they come, and when it last checked in.
+    live: Mutex<HashMap<String, Live>>,
 }
 
 /// What's been shown: a count that goes up with each thing, and each round's newest.
@@ -164,7 +164,6 @@ pub struct InRound {
 #[derive(Clone, Debug)]
 struct Live {
     card: u64,
-    round: String,
     seen: Instant,
 }
 
@@ -256,7 +255,7 @@ impl Session {
             .unwrap_or_else(|| format!("quote:{quote_id}"))
     }
 
-    /// The round is over (paid for, or the basket emptied): what comes next is a new one, in a card of its own.
+    /// The round is paid for: what comes next is a new one, in a card of its own.
     pub fn end_round(&self) {
         self.state.lock().unwrap().round = new_id();
     }
@@ -294,11 +293,13 @@ impl Session {
                 .rounds
                 .insert(round.clone(), InRound { seq, by: seq, view });
         });
-        *self.live.lock().unwrap() = Some(Live {
-            card: seq,
+        self.live.lock().unwrap().insert(
             round,
-            seen: Instant::now(),
-        });
+            Live {
+                card: seq,
+                seen: Instant::now(),
+            },
+        );
         seq
     }
 
@@ -309,8 +310,8 @@ impl Session {
             .live
             .lock()
             .unwrap()
-            .clone()
-            .filter(|l| l.seen.elapsed() < LIVE && l.round == round)
+            .get(&round)
+            .filter(|l| l.seen.elapsed() < LIVE)
             .map(|l| l.card)?;
         self.shown.send_modify(|shown| {
             shown.seq += 1;
@@ -327,27 +328,26 @@ impl Session {
         Some(card)
     }
 
-    /// A card on screen checking in to take its round's next results. The newest card claiming it wins.
+    /// A card on screen checking in to take its round's next results. The newest card of the round wins; other
+    /// rounds' cards don't stand in its way.
     pub fn check_in(&self, card: u64, round: String) {
         let mut live = self.live.lock().unwrap();
-        let keep = live
-            .as_ref()
-            .is_some_and(|l| l.card > card && l.seen.elapsed() < LIVE);
+        live.retain(|_, l| l.seen.elapsed() < LIVE);
+        let keep = live.get(&round).is_some_and(|l| l.card > card);
         if !keep {
-            *live = Some(Live {
-                card,
+            live.insert(
                 round,
-                seen: Instant::now(),
-            });
+                Live {
+                    card,
+                    seen: Instant::now(),
+                },
+            );
         }
     }
 
     /// A card that has left the screen, folded or gone: it takes nothing more.
     pub fn check_out(&self, card: u64) {
-        let mut live = self.live.lock().unwrap();
-        if live.as_ref().is_some_and(|l| l.card == card) {
-            *live = None;
-        }
+        self.live.lock().unwrap().retain(|_, l| l.card != card);
     }
 
     pub fn shown(&self) -> Shown {
@@ -388,6 +388,21 @@ mod tests {
         assert_eq!(shown.rounds[&first].by, card);
         assert_eq!(shown.rounds[&first].view, json!({ "view": "order" }));
         assert_eq!(shown.rounds[&next].by, other);
+        // Each round has its own card on screen: the newer round's doesn't stand in the older one's way.
+        session.check_in(card, first.clone());
+        assert_eq!(
+            session.hand_off(first.clone(), json!({ "view": "order" })),
+            Some(card)
+        );
+        assert_eq!(
+            session.hand_off(next.clone(), json!({ "view": "basket" })),
+            Some(other)
+        );
+        session.check_out(card);
+        assert_eq!(
+            session.hand_off(first.clone(), json!({ "view": "order" })),
+            None
+        );
         // A quote this lifetime never made is a round of its own.
         assert_eq!(session.round_of("unknown"), "quote:unknown");
     }

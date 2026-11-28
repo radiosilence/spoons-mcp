@@ -92,7 +92,7 @@ interface; the app is an extra, and every result reads on its own as text.
 Hosts draw a frame for every call to a tool linked to an app, wanted or not, so only `spoons_app` is linked to
 `ui://spoons/app.html` (`text/html;profile=mcp-app`, with a CSP that allows no network at all); `spoons` draws
 nothing, and the work in between shows as plain tool calls. `spoons_app` puts up a card for one round (one order,
-from the first thing chosen until it's paid or the basket is emptied): pubs, the menu (`focus`, `highlight`), the
+from the first thing chosen until it's paid for): pubs, the menu (`focus`, `highlight`), the
 basket, a quote or an order, with the conversation's pub, table and latest quote filled in. While it's on screen
 the card checks in on its basket long-poll, and what the model then does with `spoons` in that round is handed to
 it and shown in place; each `spoons` result says in `extensions.app` whether a card on screen now shows it, so the

@@ -902,7 +902,6 @@ async fn spoons_does_the_work_and_spoons_app_shows_it() {
     );
     assert_eq!(structured["ui"]["focus"], "CASK_ALE");
     assert_eq!(structured["shown"], 1);
-    assert_eq!(structured["shownBy"], 1);
     assert!(text(&shown).starts_with("Showing the menu"));
     let basket = h
         .run("{ basket { round shownIn(round: \"x\") } }", json!({}))
