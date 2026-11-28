@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.8
+
+### Fixed
+
+- **A round shows one card, not a stack of them.** Calls with nothing to show (the schema, a search, the time) no longer leave an empty gap or flash a "Pouring…" placeholder: the app draws nothing until its result and asks the host to remove it when there's nothing to show. And when the model's next result puts up a card (the quote after the basket, the order after the quote), the older one folds away, so the conversation keeps one card that moves on; a paid round's card stays as its receipt.
+
 ## 0.5.7
 
 ### Changed
