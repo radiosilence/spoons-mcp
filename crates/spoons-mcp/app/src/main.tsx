@@ -14,9 +14,10 @@ interface Structured {
   view?: View | null;
   ui?: Hints | null;
   session?: string;
-  /** This result's place among the ones that have put something on screen, and the card showing it. */
+  /** This card's number, and the round it shows. */
   shown?: number | null;
   shownBy?: number | null;
+  round?: string | null;
 }
 
 // Handlers go on before connecting, so the first result isn't missed. Until it comes the card draws nothing: most
@@ -33,7 +34,16 @@ app.ontoolresult = (result) => {
   // A card already on screen took this result over: this frame draws nothing.
   if (s.shown != null && s.shownBy != null && s.shownBy !== s.shown) return fold();
   const seq = s.shown ?? null;
-  set({ view, hints, compact: compactByDefault(view, hints), history: [], seq, adopted: seq, epoch: s.session ?? null });
+  set({
+    view,
+    hints,
+    compact: compactByDefault(view, hints),
+    history: [],
+    seq,
+    adopted: seq,
+    epoch: s.session ?? null,
+    round: s.round ?? null,
+  });
   // A result that arrives after a newer card went up folds (or holds) before it's ever drawn.
   decide();
 };

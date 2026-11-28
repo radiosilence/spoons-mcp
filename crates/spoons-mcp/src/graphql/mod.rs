@@ -33,7 +33,8 @@ pub fn schema() -> SpoonsSchema {
         .finish()
 }
 
-/// The schema as SDL, which `spoons_schema` returns.
+/// The schema as SDL, which the `spoons` tool's description carries (from the committed snapshot).
+#[cfg(test)]
 pub fn sdl() -> String {
     schema().sdl()
 }

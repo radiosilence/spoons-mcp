@@ -50,11 +50,23 @@ pub fn resource_meta() -> rmcp::model::MetaObject {
     rmcp::model::MetaObject(meta)
 }
 
-/// How the model would like a result shown. Every part is optional and only a preference.
+/// What a view shows, in words for the model: "the quote".
+pub fn describe(view: &Value) -> &'static str {
+    match view["screen"].as_str() {
+        Some("pubs") if !view["pub"].is_null() => "the pub",
+        Some("pubs") => "the pubs",
+        Some("menu") => "the menu",
+        Some("basket") => "the basket",
+        Some("quote") => "the quote",
+        Some("order") => "the order's progress",
+        _ => "this",
+    }
+}
+
+/// How a result is shown, for the app's own calls (`NONE`) and `spoons_app`. Every part is optional.
 #[derive(Debug, Default, Clone, Deserialize, schemars::JsonSchema, serde::Serialize)]
 pub struct Hints {
-    /// `COMPACT` for a quick one-card view, `FULL` for the whole screen, `NONE` to show nothing for this call.
-    /// Left out, the app chooses: compact for small results, full for menus and pub lists.
+    /// `NONE` on the app's own calls.
     pub view: Option<ViewMode>,
     /// What to bring into view: a menu kind such as `CASK_ALE`, or a product id.
     pub focus: Option<String>,

@@ -39,7 +39,7 @@ export async function gql<T>(query: string, variables: Record<string, unknown> =
       ui: { view: "NONE", ...(session ? { session } : {}) },
     },
   });
-  // The answer is the text (compact JSON for the app's own calls); structured content only carries the view.
+  // The answer is the text: compact JSON for the app's own calls.
   const text = result.content?.find((c) => c.type === "text");
   const raw = text && "text" in text ? text.text : null;
   if (result.isError) throw new GraphqlError(raw ?? "The call failed.");

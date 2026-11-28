@@ -107,11 +107,31 @@ impl Basket {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct State {
     pub basket: Basket,
     /// Quote ids made in this session, oldest first.
     pub quotes: Vec<String>,
+    /// The round being ordered: one order, from the first thing chosen until it's paid for or the basket is
+    /// emptied. The app shows a round in one card.
+    pub round: String,
+    /// The round each quote was made in.
+    pub quote_rounds: HashMap<String, String>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            basket: Basket::default(),
+            quotes: Vec::new(),
+            round: new_id(),
+            quote_rounds: HashMap::new(),
+        }
+    }
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
 }
 
 pub struct Session {
@@ -119,29 +139,28 @@ pub struct Session {
     pub id: String,
     state: Mutex<State>,
     version: watch::Sender<u64>,
-    /// The latest card the model's calls put on screen, so older cards for the same round can fold away.
+    /// What's been put on screen, so a card can follow its round and an older card for it can fold away.
     shown: watch::Sender<Shown>,
-    /// The card on screen that's taking results as they come: its number, the one quote it'll take results about
-    /// if it's a paid round's receipt, and when it last checked in.
+    /// The card on screen that's taking its round's results as they come, and when it last checked in.
     live: Mutex<Option<Live>>,
 }
 
-/// What results have put on screen: a count that goes up with each one, the newest about each quote, and the
-/// newest itself, with the card showing it.
+/// What's been shown: a count that goes up with each thing, the newest in each round, and the newest itself, with
+/// the card showing it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub seq: u64,
-    pub quotes: HashMap<String, u64>,
-    /// The newest result's screen and hints, as the app reads them.
+    pub rounds: HashMap<String, u64>,
+    /// The newest thing's screen and hints, as the app reads them.
     pub view: Option<serde_json::Value>,
-    /// The card showing it: an app on screen that took it over, or the result's own new card (`seq`).
+    /// The card showing it: a card of the round on screen that took it over, or a new one (`seq`).
     pub by: u64,
 }
 
 #[derive(Clone, Debug)]
 struct Live {
     card: u64,
-    only: Option<String>,
+    round: String,
     seen: Instant,
 }
 
@@ -151,7 +170,7 @@ const LIVE: Duration = Duration::from_secs(12);
 impl Default for Session {
     fn default() -> Self {
         Self {
-            id: uuid::Uuid::new_v4().simple().to_string(),
+            id: new_id(),
             state: Mutex::default(),
             version: watch::channel(0).0,
             shown: watch::channel(Shown::default()).0,
@@ -209,8 +228,32 @@ impl Session {
         self.state.lock().unwrap().quotes.clone()
     }
 
+    /// A quote made now, in the round being ordered.
     pub fn remember_quote(&self, quote_id: &str) {
-        self.state.lock().unwrap().quotes.push(quote_id.to_owned());
+        let mut state = self.state.lock().unwrap();
+        state.quotes.push(quote_id.to_owned());
+        let round = state.round.clone();
+        state.quote_rounds.insert(quote_id.to_owned(), round);
+    }
+
+    /// The round being ordered.
+    pub fn round(&self) -> String {
+        self.state.lock().unwrap().round.clone()
+    }
+
+    /// The round a quote was made in, or for one from before this lifetime, the round being ordered.
+    pub fn round_of(&self, quote_id: &str) -> String {
+        let state = self.state.lock().unwrap();
+        state
+            .quote_rounds
+            .get(quote_id)
+            .cloned()
+            .unwrap_or_else(|| state.round.clone())
+    }
+
+    /// The round is over (paid for, or the basket emptied): what comes next is a new one, in a card of its own.
+    pub fn end_round(&self) {
+        self.state.lock().unwrap().round = new_id();
     }
 
     /// Changes the basket, all or nothing: an error leaves it as it was.
@@ -235,33 +278,40 @@ impl Session {
         self.version.subscribe()
     }
 
-    /// Records a result of the model's that shows something, and returns its place in line and the card that shows
-    /// it: the one on screen taking results, if one has checked in lately, else the result's own.
-    pub fn show(&self, quote: Option<String>, view: serde_json::Value) -> (u64, u64) {
-        let live = self
+    /// A card the model asked for (`spoons_app`): a new one, the newest in its round. Returns its number.
+    pub fn show_new(&self, round: String, view: serde_json::Value) -> u64 {
+        let mut seq = 0;
+        self.shown.send_modify(|shown| {
+            shown.seq += 1;
+            seq = shown.seq;
+            shown.view = Some(view);
+            shown.by = seq;
+            shown.rounds.insert(round, seq);
+        });
+        seq
+    }
+
+    /// Something a `spoons` call did that's worth seeing, handed to the round's card if one is on screen. Returns
+    /// that card's number, or `None` when none is, and nothing is recorded: no card shows it.
+    pub fn hand_off(&self, round: String, view: serde_json::Value) -> Option<u64> {
+        let card = self
             .live
             .lock()
             .unwrap()
             .clone()
-            .filter(|l| l.seen.elapsed() < LIVE && (l.only.is_none() || l.only == quote))
-            .map(|l| l.card);
-        let (mut seq, mut by) = (0, 0);
+            .filter(|l| l.seen.elapsed() < LIVE && l.round == round)
+            .map(|l| l.card)?;
         self.shown.send_modify(|shown| {
             shown.seq += 1;
-            seq = shown.seq;
-            by = live.unwrap_or(seq);
             shown.view = Some(view);
-            shown.by = by;
-            if let Some(quote) = quote {
-                shown.quotes.insert(quote, seq);
-            }
+            shown.by = card;
+            shown.rounds.insert(round, shown.seq);
         });
-        (seq, by)
+        Some(card)
     }
 
-    /// A card on screen checking in to take the next result, or with `only`, the next about that quote (a receipt
-    /// follows its own round, not the next). The newest card claiming it wins.
-    pub fn check_in(&self, card: u64, only: Option<String>) {
+    /// A card on screen checking in to take its round's next results. The newest card claiming it wins.
+    pub fn check_in(&self, card: u64, round: String) {
         let mut live = self.live.lock().unwrap();
         let keep = live
             .as_ref()
@@ -269,7 +319,7 @@ impl Session {
         if !keep {
             *live = Some(Live {
                 card,
-                only,
+                round,
                 seen: Instant::now(),
             });
         }

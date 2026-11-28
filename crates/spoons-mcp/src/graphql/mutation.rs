@@ -423,6 +423,10 @@ impl MutationRoot {
             basket.items.clear();
             Ok(())
         });
+        // Starting over is a new round.
+        if outcome.is_ok() {
+            session.end_round();
+        }
         basket_result(session, outcome)
     }
 
@@ -714,6 +718,8 @@ impl MutationRoot {
                                 basket.items.clear();
                                 Ok(())
                             });
+                            // Paid for: the next order is a new round.
+                            session.end_round();
                         }
                         PayResult {
                             success: true,

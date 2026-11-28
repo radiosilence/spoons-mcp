@@ -72,9 +72,13 @@ type Basket {
 	"""
 	shownView: JSON
 	"""
-	For the app: the newest card about this quote, 0 for none. Not for the model.
+	For the app: the round being ordered. Not for the model.
 	"""
-	shownFor(quote: ID!): Int!
+	round: ID
+	"""
+	For the app: the newest thing shown in this round, 0 for none. Not for the model.
+	"""
+	shownIn(round: ID!): Int!
 	"""
 	Ready to quote: something in it, a table set, and every line on that table's menu.
 	"""
@@ -1119,9 +1123,9 @@ type QueryRoot {
 		"""
 		card: Int,
 		"""
-		For the app: with `card`, take only results about this quote.
+		For the app: with `card`, the round it shows.
 		"""
-		cardQuote: ID,
+		cardRound: ID,
 		"""
 		For the app: with `card`, the `epoch` its number is from; any other is ignored.
 		"""

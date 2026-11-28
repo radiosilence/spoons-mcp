@@ -1340,10 +1340,15 @@ impl Basket {
             .and_then(|s| s.shown().view)
             .map(async_graphql::Json)
     }
-    /// For the app: the newest card about this quote, 0 for none. Not for the model.
-    async fn shown_for(&self, ctx: &Context<'_>, quote: ID) -> u64 {
+    /// For the app: the round being ordered. Not for the model.
+    async fn round(&self, ctx: &Context<'_>) -> Option<ID> {
         ctx.data_opt::<Arc<crate::session::Session>>()
-            .and_then(|s| s.shown().quotes.get(quote.as_str()).copied())
+            .map(|s| ID(s.round()))
+    }
+    /// For the app: the newest thing shown in this round, 0 for none. Not for the model.
+    async fn shown_in(&self, ctx: &Context<'_>, round: ID) -> u64 {
+        ctx.data_opt::<Arc<crate::session::Session>>()
+            .and_then(|s| s.shown().rounds.get(round.as_str()).copied())
             .unwrap_or(0)
     }
     /// Ready to quote: something in it, a table set, and every line on that table's menu.
