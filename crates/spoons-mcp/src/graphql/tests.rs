@@ -897,10 +897,11 @@ async fn each_card_the_model_puts_up_is_the_newest_and_wakes_the_older_ones() {
     assert_eq!(shown(&own), Value::Null);
 
     // The first card waits on the basket; the model's next card wakes it, though the basket hasn't changed.
-    let wait = "query($v: Int!) { basket(changedFrom: $v, shownFrom: 1, waitSecs: 20) { shown shownQuote } }";
-    let wait_call: crate::mcp::GraphqlRequest =
-        serde_json::from_value(json!({ "query": wait, "variables": "{\"v\": 1}", "ui": app }))
-            .unwrap();
+    let wait = "query($v: Int!) { basket(changedFrom: $v, shownFrom: 1, waitSecs: 20) { shown } }";
+    let wait_call: crate::mcp::GraphqlRequest = serde_json::from_value(
+        json!({ "query": wait, "variables": "{\"v\": 1}", "ui": app.clone() }),
+    )
+    .unwrap();
     let waiting = h.spoons.run_tool(caller(), &wait_call);
     let quote = async {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -917,10 +918,18 @@ async fn each_card_the_model_puts_up_is_the_newest_and_wakes_the_older_ones() {
     .await
     .expect("the wait should end when a newer card goes up");
     assert_eq!(shown(&quoted), 2);
+    assert_eq!(answer(&woken)["data"]["basket"]["shown"], 2);
+    // Each quote remembers its newest card, so a receipt folds only for a newer card about its own round.
     let id = answer(&quoted)["data"]["quote"]["quote"]["id"].clone();
+    let q = "query($q: ID!) { basket { shownFor(quote: $q) none: shownFor(quote: \"nope\") } }";
+    let asked: crate::mcp::GraphqlRequest = serde_json::from_value(
+        json!({ "query": q, "variables": json!({ "q": id }).to_string(), "ui": app }),
+    )
+    .unwrap();
+    let seen = h.spoons.run_tool(caller(), &asked).await;
     assert_eq!(
-        answer(&woken)["data"]["basket"],
-        json!({ "shown": 2, "shownQuote": id })
+        answer(&seen)["data"]["basket"],
+        json!({ "shownFor": 2, "none": 0 })
     );
 }
 

@@ -4,7 +4,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { app, gql, openLink, say, tellModel } from "./bridge";
 import * as Q from "./queries";
-import type { Basket, Hints, OptionPick, PayLike, Portion, Product, Quote, View } from "./types";
+import type { Basket, Hints, OptionPick, OrderStatus, PayLike, Portion, Product, Quote, View } from "./types";
 
 export interface State {
   /** What the latest tool result asked to show; `null` shows nothing. */
@@ -20,8 +20,12 @@ export interface State {
   seq: number | null;
   /** A newer card has taken over from this one, which shows nothing more. */
   gone: boolean;
-  /** The quote this card shows once paying has started: a receipt, kept when later cards are about other rounds. */
-  settled: string | null;
+  /** A newer card is up, but whether this one is a receipt to keep waits on its quote's status: drawn hidden. */
+  held: boolean;
+  /** The status of the quote this card shows, once it has loaded. */
+  quoteStatus: { id: string; status: OrderStatus } | null;
+  /** The newest card in the conversation, and the newest about this card's quote, as last heard. */
+  latest: { shown: number; shownFor: number; quote: string } | null;
 }
 
 let state: State = {
@@ -34,7 +38,9 @@ let state: State = {
   history: [],
   seq: null,
   gone: false,
-  settled: null,
+  held: false,
+  quoteStatus: null,
+  latest: null,
 };
 
 const listeners = new Set<() => void>();
@@ -69,12 +75,14 @@ export function toast(text: string, tone: "ok" | "bad" = "ok") {
 export function go(view: View) {
   const { view: current, history } = state;
   set({ view, history: current ? [...history, current].slice(-8) : history, compact: false });
+  decide();
 }
 
 export function back() {
   const history = [...state.history];
   const previous = history.pop();
   if (previous) set({ view: previous, history });
+  decide();
 }
 
 function newBasket(basket: Basket) {
@@ -208,8 +216,17 @@ export async function payNow(q: Quote): Promise<PayLike | null> {
   }
 }
 
-export function settle(quoteId: string) {
-  if (state.settled !== quoteId) set({ settled: quoteId });
+/** The quote this card shows, the way its card has it now. */
+export function noteQuote(id: string, status: OrderStatus) {
+  const was = state.quoteStatus;
+  if (was?.id === id && was.status === status) return;
+  set({ quoteStatus: { id, status } });
+  decide();
+}
+
+/** The quote the card is about, if it shows one. */
+function cardQuote(view: View | null): string | null {
+  return view && (view.screen === "quote" || view.screen === "order") ? view.quoteId : null;
 }
 
 /** Folds this card away for good: nothing to show, or a newer card has taken over. The host is asked to remove it,
@@ -222,13 +239,42 @@ export function fold() {
 
 /** Each of the model's results that shows something puts up a card of its own, so a round that takes a few calls
  * (add, quote, pay, follow the order) would leave a stack of them. The newest one stands; an older one folds away,
- * unless it's the receipt of a round that newer card isn't about. */
-function superseded(basket: Basket) {
-  const { seq, settled, gone } = state;
-  if (gone || seq == null || basket.shown <= seq) return;
-  if (settled && basket.shownQuote !== settled) return;
+ * unless it's the receipt of a round no newer card is about. Run whenever any of that changes, and before a result
+ * is first drawn, so a card that's already been overtaken never shows. */
+export function decide() {
+  const { seq, gone, view, latest, quoteStatus } = state;
+  // Not yet heard whether a newer card is up (a result replayed as the chat loads): hold rather than flash.
+  if (!gone && seq != null && !latest) {
+    if (!state.held) set({ held: true });
+    return;
+  }
+  if (gone || seq == null || !latest || latest.shown <= seq) {
+    if (state.held) set({ held: false });
+    return;
+  }
+  const quote = cardQuote(view);
+  if (quote) {
+    const status = quoteStatus?.id === quote ? quoteStatus.status : null;
+    // Is it a receipt? Not known until the quote has loaded, nor what's newest about it until asked: hold till then.
+    if (status == null || latest.quote !== quote) {
+      if (!state.held) set({ held: true });
+      if (latest.quote !== quote) void lookNow();
+      return;
+    }
+    if (status !== "NOT_STARTED" && latest.shownFor <= seq) {
+      if (state.held) set({ held: false });
+      return;
+    }
+  }
   fold();
 }
+
+function heard(basket: Basket & { shownFor: number }, quote: string) {
+  set({ latest: { shown: basket.shown, shownFor: basket.shownFor, quote } });
+  decide();
+}
+
+let lookNow: () => Promise<void> = async () => {};
 
 /** Whether this app is in the viewport. Many may be in a long conversation; only the ones in view keep watching,
  * so they don't hold the host's connections to the server open. */
@@ -244,29 +290,36 @@ export async function watchBasket(signal: AbortSignal) {
   let checked = 0;
   const look = async () => {
     checked = Date.now();
-    const { basket } = await gql<{ basket: Basket }>(Q.BASKET);
+    const q = cardQuote(state.view) ?? "";
+    const { basket } = await gql<{ basket: Basket & { shownFor: number } }>(Q.BASKET, { q });
     newBasket(basket);
-    superseded(basket);
+    heard(basket, q);
   };
+  lookNow = () => look().catch(() => {});
   try {
     await look();
   } catch {
-    /* the loop tries again */
+    // Couldn't ask: show the card rather than hold it hidden. The loop asks again.
+    if (!state.latest) {
+      set({ latest: { shown: state.seq ?? 0, shownFor: 0, quote: "" } });
+      decide();
+    }
   }
   let failures = 0;
   while (!signal.aborted && !state.gone) {
     if (document.hidden || !onScreen) {
-      if (!document.hidden && Date.now() - checked > 10_000) await look().catch(() => {});
+      if (!document.hidden && Date.now() - checked > 30_000) await look().catch(() => {});
       await new Promise((r) => setTimeout(r, 1500));
       continue;
     }
     const asked = Date.now();
     const had = state.basket?.version ?? 0;
-    const shown = state.basket?.shown ?? state.seq ?? 0;
+    const shown = state.latest?.shown ?? state.seq ?? 0;
+    const q = cardQuote(state.view) ?? "";
     try {
-      const { basket } = await gql<{ basket: Basket }>(Q.BASKET_WAIT, { v: had, shown });
+      const { basket } = await gql<{ basket: Basket & { shownFor: number } }>(Q.BASKET_WAIT, { v: had, shown, q });
       checked = Date.now();
-      superseded(basket);
+      heard(basket, q);
       // A version behind ours means the server started afresh (a new release, a lost session): take its word.
       if (basket.version < had) set({ basket });
       else newBasket(basket);

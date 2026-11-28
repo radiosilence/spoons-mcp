@@ -60,9 +60,9 @@ type Basket {
 	"""
 	shown: Int!
 	"""
-	For the app: the quote the newest card is about. Not for the model.
+	For the app: the newest card about this quote, 0 for none. Not for the model.
 	"""
-	shownQuote: ID
+	shownFor(quote: ID!): Int!
 	"""
 	Ready to quote: something in it, a table set, and every line on that table's menu.
 	"""

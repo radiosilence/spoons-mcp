@@ -118,9 +118,8 @@ export interface BasketLine {
 
 export interface Basket {
   version: number;
-  /** How many cards results have put on screen in this conversation, and the quote the newest is about. */
+  /** How many cards results have put on screen in this conversation. */
   shown: number;
-  shownQuote: string | null;
   table: number | null;
   count: number;
   ready: boolean;

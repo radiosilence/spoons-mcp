@@ -120,11 +120,11 @@ pub struct Session {
     shown: watch::Sender<Shown>,
 }
 
-/// The newest card: a count that goes up with each one, and the quote it's about, if any.
+/// The cards results have put up: a count that goes up with each one, and the newest card about each quote.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
     pub seq: u64,
-    pub quote: Option<String>,
+    pub quotes: HashMap<String, u64>,
 }
 
 impl Default for Session {
@@ -202,8 +202,10 @@ impl Session {
         let mut seq = 0;
         self.shown.send_modify(|shown| {
             shown.seq += 1;
-            shown.quote = quote;
             seq = shown.seq;
+            if let Some(quote) = quote {
+                shown.quotes.insert(quote, seq);
+            }
         });
         seq
     }

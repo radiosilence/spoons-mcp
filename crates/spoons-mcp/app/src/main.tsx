@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useEffect } from "preact/hooks";
 import { app, applyHost, setSession } from "./bridge";
-import { back, fold, set, useStore, watchBasket } from "./store";
+import { back, decide, fold, get, set, useStore, watchBasket } from "./store";
 import "./styles.css";
 import type { Hints, View } from "./types";
 import { Icon } from "./ui";
@@ -33,14 +33,18 @@ app.ontoolresult = (result) => {
   setSession(s.session);
   const hints = s.ui ?? {};
   const view = s.view ?? null;
+  // A card already folded stays folded, whatever a host that kept it sends later.
+  if (get().gone) return;
   if (!view) return fold();
-  set({ view, hints, compact: compactByDefault(view, hints), history: [], seq: s.shown ?? null });
+  set({ view, hints, compact: compactByDefault(view, hints), history: [], seq: s.shown ?? null, quoteStatus: null });
+  // A result that arrives after a newer card went up folds (or holds) before it's ever drawn.
+  decide();
 };
 app.ontoolcancelled = () => fold();
 app.onhostcontextchanged = (ctx) => applyHost({ ...app.getHostContext(), ...ctx });
 
 function Root() {
-  const { view, hints, compact, toast, history } = useStore();
+  const { view, hints, compact, toast, history, held } = useStore();
 
   useEffect(() => {
     const stop = new AbortController();
@@ -75,7 +79,7 @@ function Root() {
   })();
 
   return (
-    <main class={`shell screen-${view.screen} ${compact ? "compact" : ""}`}>
+    <main class={`shell screen-${view.screen} ${compact ? "compact" : ""}`} hidden={held}>
       {(history.length > 0 || compact) && (
         <div class="shell-nav">
           {history.length > 0 ? (
