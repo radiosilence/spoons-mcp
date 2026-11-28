@@ -38,10 +38,25 @@ const CARD_HEADERS: [&str; 4] = [
     "x-spoons-card-name",
 ];
 
-pub const INSTRUCTIONS: &str = "Wetherspoon's order-and-pay, as a GraphQL API: find a pub, read its menu and order \
-food and drink to a table. Read the schema once with `spoons_schema`, then query and mutate with `spoons`. Variables \
-go as a JSON string.\n\n\
-Ordering: find the pub (`pubs(query:)`, or `pubs(near:)` nearest first), read what's on \
+pub const INSTRUCTIONS: &str = "Wetherspoon's order-and-pay: find a pub, read its menu and order food and drink to \
+a table. Three tools: `spoons_schema` gives the GraphQL schema (read it once); `spoons` runs queries and mutations, \
+and is how everything is looked up and done, drawing nothing; `spoons_app` shows the user the Wetherspoon's app, in \
+hosts that show apps. Variables go as a JSON string.\n\n\
+The flow, when the user wants something:\n\
+1. Work the order out with `spoons`: the pub, the table, the things they asked for, into the basket, then `quote`, \
+which prices it at the till. Ask only what you can't work out (no table given yet, a pub you can't tell); if they \
+have to choose a pub, show them the choices with `spoons_app` PUBS.\n\
+2. Show them the order: call `spoons_app` with `{\"screen\": \"QUOTE\"}` straight after the `quote`, and say the \
+lines, table and total in a sentence. The card is what they check and can pay from.\n\
+3. Pay when they say yes: `pay` PREVIEW then CONFIRM with `spoons` (below). The card on screen follows the payment by \
+itself; don't show it again.\n\
+4. The next order is a new round: work it out the same way and show its quote with `spoons_app` again. The pub and \
+table carry over.\n\
+When they're browsing rather than ordering (\"what's on?\", \"what ales have they got?\"), `spoons_app` MENU shows \
+the menu, with `focus` or `highlight` for what they asked about. Don't call `spoons_app` for each step: once a card is \
+up it follows what you do with `spoons`, and each `spoons` response's `extensions.app` says whether the card on \
+screen now shows it or which screen to put up. Keep replies readable without the app: not every host shows it.\n\n\
+Ordering in detail: find the pub (`pubs(query:)`, or `pubs(near:)` nearest first), read what's on \
 (`pub(ref:) { menu(table:) { sections { label products { id name abv portions { name price { formatted } } } } } }`; \
 `guestAles` for the guest casks, which are named \"Brewery - Beer\" and have no \"ale\" in the name; \
 `products(search:)` to find one thing, `categories` and `products(category:)` for the pub's own menu sections), build the basket (`basketAdd`, `basketSet`, `basketRemove`, `setTable`), \
@@ -88,16 +103,9 @@ history beyond that, so take the pub, table and usual order from this conversati
 The till's price is what's charged; when it differs from the menu (`differsFromMenu`), say so. A pub's menu is read \
 once per area per day, after which searching and filtering it are free; field descriptions say what the rest costs. \
 `now` gives the time in London for free.\n\n\
-Hosts that show apps can show the Wetherspoon's app: `spoons_app` puts it up (pubs to choose from, the menu, \
-the basket, a quote, an order), and while it's on screen it follows the order as you work with `spoons`: a result \
-says in `extensions.app` whether the app on screen now shows it. So `spoons` does the work and draws nothing, and \
-`spoons_app` is for when there's something the user should see and no app is on screen for it: always the quote \
-(`{\"screen\": \"QUOTE\"}` right after `quote`, since they pay from it), the pubs when they must choose one, and the \
-menu when they're browsing. Once per order is usually enough; a new \
-order gets a new one. The user can also build the basket and pay there, with the quote's \"Confirm payment\" button; \
-that's a shortcut, not the only way, and a yes in the chat is just as good. What they do there reaches you as \
-context: if they've paid in the app, don't pay that quote again or quote the same round again, follow it with \
-`order`. Keep the reply readable without the app: not every host shows it.";
+In the app the user can also build the basket and pay, with the quote's \"Confirm payment\" button; that's a \
+shortcut, not the only way, and a yes in the chat is just as good. What they do there reaches you as context: if \
+they've paid in the app, don't pay that quote again or quote the same round again, follow it with `order`.";
 
 #[derive(Clone)]
 pub struct Spoons {
