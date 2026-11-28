@@ -91,8 +91,9 @@ once per area per day, after which searching and filtering it are free; field de
 Hosts that show apps can show the Wetherspoon's app: `spoons_app` puts it up (pubs to choose from, the menu, \
 the basket, a quote, an order), and while it's on screen it follows the order as you work with `spoons`: a result \
 says in `extensions.app` whether the app on screen now shows it. So `spoons` does the work and draws nothing, and \
-`spoons_app` is for when there's something the user should see and no app is on screen for it: typically the pubs \
-to pick from, the menu when they're browsing, the quote before they pay. Once per order is usually enough; a new \
+`spoons_app` is for when there's something the user should see and no app is on screen for it: always the quote \
+(`{\"screen\": \"QUOTE\"}` right after `quote`, since they pay from it), the pubs when they must choose one, and the \
+menu when they're browsing. Once per order is usually enough; a new \
 order gets a new one. The user can also build the basket and pay there, with the quote's \"Confirm payment\" button; \
 that's a shortcut, not the only way, and a yes in the chat is just as good. What they do there reaches you as \
 context: if they've paid in the app, don't pay that quote again or quote the same round again, follow it with \
@@ -284,15 +285,11 @@ impl Spoons {
                     .as_str()
                     .map_or_else(|| session.round(), |q| session.round_of(q));
                 let what = crate::ui::describe(&view);
-                let note = match session
-                    .hand_off(round, serde_json::json!({ "view": view, "ui": {} }))
-                {
-                    Some(_) => format!("The Wetherspoon's app on screen now shows {what}."),
-                    None => format!(
-                        "No Wetherspoon's app is on screen for this order. Where the host shows apps and the user \
-                         should see {what}, call `spoons_app`."
-                    ),
-                };
+                let note =
+                    match session.hand_off(round, serde_json::json!({ "view": view, "ui": {} })) {
+                        Some(_) => format!("The Wetherspoon's app on screen now shows {what}."),
+                        None => no_app_note(&view, what),
+                    };
                 body["extensions"]["app"] = serde_json::json!(note);
             }
         }
@@ -385,6 +382,29 @@ impl Spoons {
     }
 }
 
+/// What a `spoons` result tells the model when no card is on screen for it. A quote, an order and a choice of pubs
+/// are what the user acts on, so those say to show them now; a basket or a menu only that it can.
+fn no_app_note(view: &serde_json::Value, what: &str) -> String {
+    let screen = view["screen"].as_str().unwrap_or_default();
+    let now = |why: &str| {
+        format!(
+            "No Wetherspoon's app is on screen for this. Show the user {what} now: call `spoons_app` with \
+             {{\"screen\": \"{}\"}}. {why} (Hosts that don't show apps show nothing; say it in words too.)",
+            screen.to_uppercase()
+        )
+    };
+    match screen {
+        "quote" => now("It's the card they check and pay from."),
+        "order" => now("It follows the payment and the order as they go through."),
+        "pubs" => now("They pick the pub from it."),
+        _ => format!(
+            "No Wetherspoon's app is on screen for this. If the user would want to see {what}, call `spoons_app` with \
+             {{\"screen\": \"{}\"}}.",
+            screen.to_uppercase()
+        ),
+    }
+}
+
 /// Fills in what a view left to the conversation: its pub, and a menu's table when it's at that pub.
 fn fill_in(session: &Session, mut view: serde_json::Value) -> serde_json::Value {
     let basket = session.basket();
@@ -459,7 +479,10 @@ impl Spoons {
                        food) with prices for a table, keep a basket, price it at the till, and pay, cancel or track \
                        an order. To pay, on the user's yes, call `pay` PREVIEW then CONFIRM: the server enters \
                        the saved card itself, so you never handle card details. The pub and table stick once \
-                       given. It draws nothing: to show the user the app, call `spoons_app`. Get the schema from \
+                       given. This tool draws nothing; the Wetherspoon's app is shown with `spoons_app`. After a \
+                       `quote`, call `spoons_app` with `{\"screen\": \"QUOTE\"}` so the user sees the total \
+                       and can pay with a tap; likewise PUBS when they must choose a pub, and MENU when they ask \
+                       what's on. Each response's `extensions.app` says when to. Get the schema from \
                        `spoons_schema` first. Variables are a JSON string.",
         // Not marked destructive: most calls read the menu or change the conversation's own basket, and hosts
         // ask the user before every call to a destructive tool. What does reach the pub (pay, cancelOrder,
