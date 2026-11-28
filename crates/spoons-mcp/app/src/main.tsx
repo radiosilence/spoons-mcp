@@ -50,7 +50,8 @@ function Root() {
       void watchBasket(stop.signal);
     }, console.error);
     app.onteardown = async () => {
-      checkOut();
+      // Give the check-out a moment to go before the frame does.
+      await Promise.race([checkOut(), new Promise((r) => setTimeout(r, 500))]);
       stop.abort();
       return {};
     };

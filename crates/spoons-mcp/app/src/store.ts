@@ -271,7 +271,7 @@ function watched(): string | null {
  * and where it won't, the card is drawn at no height. */
 export function fold() {
   if (state.gone) return;
-  checkOut();
+  void checkOut();
   set({ gone: true, view: null, toast: null });
   void app.requestTeardown().catch(() => {});
 }
@@ -355,10 +355,13 @@ export function checkIn() {
 }
 
 /** Tells the server this card takes nothing more: it has left the screen, folded or is being torn down. */
-export function checkOut() {
+export function checkOut(): Promise<void> {
   const { seq, epoch, gone } = state;
-  if (seq == null || !epoch || gone) return;
-  gql(Q.CHECK, { card: seq, of: epoch, away: true }).catch(() => {});
+  if (seq == null || !epoch || gone) return Promise.resolve();
+  return gql(Q.CHECK, { card: seq, of: epoch, away: true }).then(
+    () => {},
+    () => {},
+  );
 }
 
 /** Whether a real part of this app is in the viewport: a sliver at the edge doesn't count, since a result handed
@@ -371,7 +374,7 @@ const seen = new IntersectionObserver(
     onScreen = entries.some(
       (e) => e.isIntersecting && e.intersectionRect.height >= Math.min(150, e.boundingClientRect.height * 0.5),
     );
-    if (was && !onScreen) checkOut();
+    if (was && !onScreen) void checkOut();
   },
   { threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] },
 );
@@ -416,6 +419,8 @@ export async function watchBasket(signal: AbortSignal) {
     try {
       const { basket } = await gql<{ basket: Heard }>(Q.BASKET_WAIT, { v: had, shown, q, card, of, only });
       checked = Date.now();
+      // Left the screen while it waited: its check-in and the check-out may have crossed, so check out again.
+      if (card != null && !onScreen) void checkOut();
       heard(basket, q);
       // A version behind ours means the server started afresh (a new release, a lost session): take its word.
       if (basket.version < had) set({ basket });
