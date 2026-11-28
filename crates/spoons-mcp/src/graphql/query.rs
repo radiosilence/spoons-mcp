@@ -115,6 +115,7 @@ impl QueryRoot {
     }
 
     /// This conversation's basket. Free.
+    #[allow(clippy::too_many_arguments)]
     async fn basket(
         &self,
         ctx: &Context<'_>,
