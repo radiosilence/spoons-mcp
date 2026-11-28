@@ -56,21 +56,13 @@ type Basket {
 	"""
 	version: Int!
 	"""
-	For the app: how many cards results have put on screen. Not for the model.
+	For the app: how many things have been shown, in any round. Not for the model.
 	"""
 	shown: Int!
 	"""
 	For the app: which lifetime of this ordering the card numbers are from. Not for the model.
 	"""
 	epoch: ID
-	"""
-	For the app: the card showing the newest result. Not for the model.
-	"""
-	shownBy: Int!
-	"""
-	For the app: the newest result's screen. Not for the model.
-	"""
-	shownView: JSON
 	"""
 	For the app: the round being ordered. Not for the model.
 	"""
@@ -79,6 +71,14 @@ type Basket {
 	For the app: the newest thing shown in this round, 0 for none. Not for the model.
 	"""
 	shownIn(round: ID!): Int!
+	"""
+	For the app: the card showing this round's newest thing, 0 for none. Not for the model.
+	"""
+	shownByIn(round: ID!): Int!
+	"""
+	For the app: this round's newest thing's screen. Not for the model.
+	"""
+	shownViewIn(round: ID!): JSON
 	"""
 	Ready to quote: something in it, a table set, and every line on that table's menu.
 	"""

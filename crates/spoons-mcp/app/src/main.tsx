@@ -16,13 +16,11 @@ interface Structured {
   session?: string;
   /** This card's number, and the round it shows. */
   shown?: number | null;
-  shownBy?: number | null;
   round?: string | null;
 }
 
-// Handlers go on before connecting, so the first result isn't missed. Until it comes the card draws nothing: most
-// calls (the schema, a search, the time) have nothing to show, and a placeholder that appears only to vanish is
-// what made a round of calls flicker.
+// Handlers go on before connecting, so the first result isn't missed. Until it comes the card draws nothing, rather
+// than a placeholder that would only be replaced.
 app.ontoolresult = (result) => {
   const s = (result.structuredContent ?? {}) as Structured;
   setSession(s.session);
@@ -31,8 +29,6 @@ app.ontoolresult = (result) => {
   // A card already folded stays folded, whatever a host that kept it sends later.
   if (get().gone) return;
   if (!view) return fold();
-  // A card already on screen took this result over: this frame draws nothing.
-  if (s.shown != null && s.shownBy != null && s.shownBy !== s.shown) return fold();
   const seq = s.shown ?? null;
   set({
     view,

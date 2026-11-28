@@ -145,16 +145,20 @@ pub struct Session {
     live: Mutex<Option<Live>>,
 }
 
-/// What's been shown: a count that goes up with each thing, the newest in each round, and the newest itself, with
-/// the card showing it.
+/// What's been shown: a count that goes up with each thing, and each round's newest.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub seq: u64,
-    pub rounds: HashMap<String, u64>,
-    /// The newest thing's screen and hints, as the app reads them.
-    pub view: Option<serde_json::Value>,
-    /// The card showing it: a card of the round on screen that took it over, or a new one (`seq`).
+    pub rounds: HashMap<String, InRound>,
+}
+
+/// A round's newest thing shown: its number, the card showing it (a card of the round on screen that was handed it,
+/// or a new one, numbered `seq`), and its screen and hints as the app reads them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InRound {
+    pub seq: u64,
     pub by: u64,
+    pub view: serde_json::Value,
 }
 
 #[derive(Clone, Debug)]
@@ -241,14 +245,15 @@ impl Session {
         self.state.lock().unwrap().round.clone()
     }
 
-    /// The round a quote was made in, or for one from before this lifetime, the round being ordered.
+    /// The round a quote was made in. One from before this lifetime is a round of its own, so it never takes over
+    /// a card showing the order going on now.
     pub fn round_of(&self, quote_id: &str) -> String {
         let state = self.state.lock().unwrap();
         state
             .quote_rounds
             .get(quote_id)
             .cloned()
-            .unwrap_or_else(|| state.round.clone())
+            .unwrap_or_else(|| format!("quote:{quote_id}"))
     }
 
     /// The round is over (paid for, or the basket emptied): what comes next is a new one, in a card of its own.
@@ -278,15 +283,21 @@ impl Session {
         self.version.subscribe()
     }
 
-    /// A card the model asked for (`spoons_app`): a new one, the newest in its round. Returns its number.
+    /// A card the model asked for (`spoons_app`): a new one, the newest in its round. It counts as on screen at
+    /// once, so what the model does next reaches it before it has had time to load and check in. Returns its number.
     pub fn show_new(&self, round: String, view: serde_json::Value) -> u64 {
         let mut seq = 0;
         self.shown.send_modify(|shown| {
             shown.seq += 1;
             seq = shown.seq;
-            shown.view = Some(view);
-            shown.by = seq;
-            shown.rounds.insert(round, seq);
+            shown
+                .rounds
+                .insert(round.clone(), InRound { seq, by: seq, view });
+        });
+        *self.live.lock().unwrap() = Some(Live {
+            card: seq,
+            round,
+            seen: Instant::now(),
         });
         seq
     }
@@ -303,9 +314,15 @@ impl Session {
             .map(|l| l.card)?;
         self.shown.send_modify(|shown| {
             shown.seq += 1;
-            shown.view = Some(view);
-            shown.by = card;
-            shown.rounds.insert(round, shown.seq);
+            let seq = shown.seq;
+            shown.rounds.insert(
+                round,
+                InRound {
+                    seq,
+                    by: card,
+                    view,
+                },
+            );
         });
         Some(card)
     }
@@ -340,5 +357,38 @@ impl Session {
     /// Notified on every new card.
     pub fn watch_shown(&self) -> watch::Receiver<Shown> {
         self.shown.subscribe()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Each round keeps its own newest thing: a new round's card doesn't hide what the last one was handed.
+    #[test]
+    fn a_round_keeps_what_it_was_handed() {
+        let session = Session::default();
+        let first = session.round();
+        let card = session.show_new(first.clone(), json!({ "view": "basket" }));
+        assert_eq!(
+            session.hand_off(first.clone(), json!({ "view": "order" })),
+            Some(card)
+        );
+        session.end_round();
+        let next = session.round();
+        assert_ne!(next, first);
+        // The new round isn't the old card's.
+        assert_eq!(
+            session.hand_off(next.clone(), json!({ "view": "menu" })),
+            None
+        );
+        let other = session.show_new(next.clone(), json!({ "view": "menu" }));
+        let shown = session.shown();
+        assert_eq!(shown.rounds[&first].by, card);
+        assert_eq!(shown.rounds[&first].view, json!({ "view": "order" }));
+        assert_eq!(shown.rounds[&next].by, other);
+        // A quote this lifetime never made is a round of its own.
+        assert_eq!(session.round_of("unknown"), "quote:unknown");
     }
 }

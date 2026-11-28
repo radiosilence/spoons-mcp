@@ -951,8 +951,8 @@ async fn the_app_reaches_its_conversations_basket_and_no_one_elses() {
     assert_eq!(answer(&theirs)["data"]["basket"]["count"], 0);
 }
 
-/// A card on screen follows its round: what `spoons` does goes to it, and wakes it, until it leaves the screen,
-/// the round ends, or its number is from another lifetime.
+/// A card on screen follows its round: what `spoons` does in it goes to the card, and wakes it, from the moment
+/// `spoons_app` puts it up until it leaves the screen; a number from another lifetime counts for nothing.
 #[tokio::test]
 async fn a_card_on_screen_follows_its_round() {
     let h = harness().await;
@@ -976,9 +976,11 @@ async fn a_card_on_screen_follows_its_round() {
         .await;
     assert_eq!(empty["basket"]["menuTotal"]["formatted"], "£0.00");
 
-    h.spoons
+    let first = h
+        .spoons
         .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
         .await;
+    assert!(note(&first).starts_with("No Wetherspoon's app"));
     let card = h
         .spoons
         .run_app(&caller(), &app_call(json!({ "screen": "BASKET" })));
@@ -989,23 +991,41 @@ async fn a_card_on_screen_follows_its_round() {
     );
     assert_eq!(card["shown"], 1);
 
-    // A number from another lifetime counts for nothing.
-    h.spoons
-        .run_tool(caller(), &check(1, "gone", round, false))
-        .await;
-    let missed = h
+    // Put up, it takes what comes next before it has loaded and checked in.
+    let at_once = h
         .spoons
         .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
         .await;
-    assert!(note(&missed).starts_with("No Wetherspoon's app"));
+    assert_eq!(
+        note(&at_once),
+        "The Wetherspoon's app on screen now shows the basket."
+    );
 
-    // On screen, it takes what `spoons` does, and a wait on the basket wakes for it.
+    // Off the screen, it takes nothing; nor does a number from another lifetime.
+    h.spoons
+        .run_tool(caller(), &check(1, epoch, round, true))
+        .await;
+    let away = h
+        .spoons
+        .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
+        .await;
+    assert!(note(&away).starts_with("No Wetherspoon's app"));
+    h.spoons
+        .run_tool(caller(), &check(1, "gone", round, false))
+        .await;
+    let stale = h
+        .spoons
+        .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
+        .await;
+    assert!(note(&stale).starts_with("No Wetherspoon's app"));
+
+    // Back on screen, it's handed what's done, and its wait on the basket wakes for it.
     h.spoons
         .run_tool(caller(), &check(1, epoch, round, false))
         .await;
     let version = h.run("{ basket { version } }", json!({})).await["basket"]["version"].clone();
     let wait = gql_call(
-        "query($v: Int!, $r: ID!) { basket(changedFrom: $v, shownFrom: 1, waitSecs: 20) { shown shownBy shownView shownIn(round: $r) } }",
+        "query($v: Int!, $r: ID!) { basket(changedFrom: $v, shownFrom: 2, waitSecs: 20) { shown shownIn(round: $r) shownByIn(round: $r) shownViewIn(round: $r) } }",
         json!({ "v": version, "r": round }),
         app.clone(),
     );
@@ -1026,12 +1046,12 @@ async fn a_card_on_screen_follows_its_round() {
         "The Wetherspoon's app on screen now shows the basket."
     );
     let seen = &answer(&woken)["data"]["basket"];
-    assert_eq!(seen["shown"], 2);
-    assert_eq!(seen["shownBy"], 1);
-    assert_eq!(seen["shownIn"], 2);
-    assert_eq!(seen["shownView"]["view"]["screen"], "basket");
+    assert_eq!(seen["shown"], 3);
+    assert_eq!(seen["shownIn"], 3);
+    assert_eq!(seen["shownByIn"], 1);
+    assert_eq!(seen["shownViewIn"]["view"]["screen"], "basket");
 
-    // Emptying the basket ends the round: the next one isn't this card's.
+    // Emptying the basket and starting again is the same order, in the same card.
     h.spoons
         .run_tool(
             caller(),
@@ -1042,29 +1062,28 @@ async fn a_card_on_screen_follows_its_round() {
             ),
         )
         .await;
-    let next_round = h
+    assert_eq!(
+        h.run("{ basket { round } }", json!({})).await["basket"]["round"],
+        round
+    );
+    let again = h
         .spoons
         .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
         .await;
-    assert!(note(&next_round).starts_with("No Wetherspoon's app"));
+    assert_eq!(
+        note(&again),
+        "The Wetherspoon's app on screen now shows the basket."
+    );
+}
 
-    // And a card that has left the screen takes nothing.
-    let next = h.run("{ basket { round } }", json!({})).await["basket"]["round"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_ne!(next, round);
-    h.spoons
-        .run_tool(caller(), &check(1, epoch, &next, false))
-        .await;
-    h.spoons
-        .run_tool(caller(), &check(1, epoch, &next, true))
-        .await;
-    let gone = h
-        .spoons
-        .run_tool(caller(), &gql_call(&add, json!({}), json!(null)))
-        .await;
-    assert!(note(&gone).starts_with("No Wetherspoon's app"));
+/// `spoons_app` refuses what it can't use rather than showing the wrong thing.
+#[test]
+fn spoons_app_takes_only_what_it_knows() {
+    let parse = |v: Value| serde_json::from_value::<crate::mcp::AppRequest>(v);
+    assert!(parse(json!({ "screen": "MENU", "kinds": ["CASK_ALE", "LAGER"] })).is_ok());
+    assert!(parse(json!({ "screen": "MENU", "kinds": ["ale"] })).is_err());
+    assert!(parse(json!({ "screen": "MENU", "ref": 254 })).is_err());
+    assert!(parse(json!({ "screen": "QUOTE", "quoteId": "abc" })).is_ok());
 }
 
 #[tokio::test]

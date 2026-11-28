@@ -1,10 +1,10 @@
-//! The MCP App (the `io.modelcontextprotocol/ui` extension, spec 2026-01-26): one HTML page, linked to the `spoons`
-//! tool, that hosts render beside its results.
+//! The MCP App (the `io.modelcontextprotocol/ui` extension, spec 2026-01-26): one HTML page, linked to the
+//! `spoons_app` tool only. Hosts draw a frame for every call to a linked tool, so `spoons` does the work unlinked.
 //!
-//! Conversation comes first and the app is an enhancement. The tool's text result is the GraphQL response, whole
-//! and readable without the app. For hosts that render apps, the result also carries `structuredContent`: that
-//! response plus a `view` saying which screen fits it, worked out here from the operation that ran, so the app
-//! needn't guess from whatever fields the model happened to select. The app then reads what it shows through the
+//! Conversation comes first and the app is an enhancement: every result reads on its own as text. `spoons_app` puts
+//! up a card for a round (one order), and what the model then does with `spoons` in that round is handed to the
+//! card while it's on screen: [`view`] works out which screen fits a `spoons` result from the operation that ran, so
+//! the app needn't guess from whatever fields the model happened to select. The app reads what it shows through the
 //! same `spoons` tool, with the same GraphQL, and changes things the same way: there is no private path.
 //!
 //! The page is built from `crates/spoons-mcp/app` by `just app` into `assets/app.html`, one self-contained file

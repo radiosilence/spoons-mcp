@@ -260,15 +260,19 @@ function sameEpoch(): boolean {
   return state.epoch != null && state.latest?.epoch === state.epoch;
 }
 
-type Heard = Basket & { shownIn: number; shownView: { view: View | null; ui: Hints | null } | null };
+type Heard = Basket & {
+  shownIn: number;
+  shownByIn: number;
+  shownViewIn: { view: View | null; ui: Hints | null } | null;
+};
 
 function heard(basket: Heard) {
-  set({ latest: { shown: basket.shown, by: basket.shownBy, shownIn: basket.shownIn, epoch: basket.epoch } });
+  set({ latest: { shown: basket.shown, by: basket.shownByIn, shownIn: basket.shownIn, epoch: basket.epoch } });
   const { seq, adopted, gone } = state;
-  const next = basket.shownView?.view;
+  const next = basket.shownViewIn?.view;
   // What the model just did in this round was handed to this card: show it here.
-  if (!gone && seq != null && sameEpoch() && basket.shownBy === seq && basket.shownIn > (adopted ?? seq) && next) {
-    const hints = basket.shownView?.ui ?? {};
+  if (!gone && seq != null && sameEpoch() && basket.shownByIn === seq && basket.shownIn > (adopted ?? seq) && next) {
+    const hints = basket.shownViewIn?.ui ?? {};
     const { view: current, history } = state;
     set({
       view: next,

@@ -13,7 +13,18 @@ use regex::Regex;
 use spoons_api_client::{Ale, Item, Menu, Product};
 
 /// What a product is, as people ask for it.
-#[derive(async_graphql::Enum, Copy, Clone, Debug, Eq, PartialEq, Hash, serde::Serialize)]
+#[derive(
+    async_graphql::Enum,
+    Copy,
+    Clone,
+    Debug,
+    Eq,
+    PartialEq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Kind {
     /// Real ale on hand pump, the pub's own and the guests.

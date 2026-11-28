@@ -84,7 +84,7 @@ Search forgives what dictation mangles: pass what the user said (\"broccoli barg
 had every word, so say they're the nearest. Page long lists with `first` and `after`.\n\n\
 The basket is the user's, kept by the server for the day (it starts afresh after twelve idle hours), and there's no \
 history beyond that, so take the pub, table and usual order from this conversation. For \"another\" or \"same again\", `basketFromQuote` with the last quote \
-(`quotes` lists this conversation's), then `quote`, to the same table.\n\n\
+(`quotes` lists the user's from today), then `quote`, to the same table.\n\n\
 The till's price is what's charged; when it differs from the menu (`differsFromMenu`), say so. A pub's menu is read \
 once per area per day, after which searching and filtering it are free; field descriptions say what the rest costs. \
 `now` gives the time in London for free.\n\n\
@@ -143,7 +143,7 @@ pub struct LatLng {
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppRequest {
     /// What to show.
     pub screen: AppScreen,
@@ -158,8 +158,8 @@ pub struct AppRequest {
     pub table: Option<i64>,
     /// MENU: open on a search.
     pub search: Option<String>,
-    /// MENU: only these kinds, such as `CASK_ALE`.
-    pub kinds: Option<Vec<String>>,
+    /// MENU: only these kinds.
+    pub kinds: Option<Vec<crate::catalogue::Kind>>,
     /// QUOTE or ORDER: which. Default the latest.
     pub quote_id: Option<String>,
     /// `COMPACT` for a small card, `FULL` for the whole thing. Left out, the app chooses.
