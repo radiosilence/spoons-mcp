@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+### Fixed
+
+- **The model shows the quote, and keeps it current.** It wasn't putting the app up at all: hosts load tools on demand, so `spoons_app` went unseen, and a gentle "you could call `spoons_app`" was easy to pass over. The server instructions now open with the flow: work the order out with `spoons`, show it with `spoons_app` QUOTE and point to its Confirm payment button, re-`quote` after every change so the card on screen shows the new order, pay on a tap or a yes, and a new card for the next order. The `spoons` description says the same in brief, a result with no app on screen says to show a quote, an order or a choice of pubs now, and a basket change handed to the card says to quote again.
+
 ## 0.6.0
 
 ### Changed
