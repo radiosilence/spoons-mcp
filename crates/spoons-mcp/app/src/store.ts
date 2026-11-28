@@ -18,6 +18,10 @@ export interface State {
   history: View[];
   /** This card's place among the cards the model's results have put up, when it is one. */
   seq: number | null;
+  /** The newest of the model's results this card shows: its own, or a later one it took over. */
+  adopted: number | null;
+  /** The lifetime of the ordering this card's numbers are from. */
+  epoch: string | null;
   /** A newer card has taken over from this one, which shows nothing more. */
   gone: boolean;
   /** A newer card is up, but whether this one is a receipt to keep waits on its quote's status: drawn hidden. */
@@ -26,8 +30,8 @@ export interface State {
   quoteStatus: { id: string; status: OrderStatus } | null;
   /** The quote this card is the receipt of, once paying it has started: kept whatever screen the card moves to. */
   receipt: string | null;
-  /** The newest card in the conversation, and the newest about this card's quote, as last heard. */
-  latest: { shown: number; shownFor: number; quote: string } | null;
+  /** The newest result, the card showing it, and the newest about this card's quote, as last heard. */
+  latest: { shown: number; by: number; shownFor: number; quote: string; epoch: string | null } | null;
 }
 
 let state: State = {
@@ -39,6 +43,8 @@ let state: State = {
   toast: null,
   history: [],
   seq: null,
+  adopted: null,
+  epoch: null,
   gone: false,
   held: false,
   quoteStatus: null,
@@ -72,6 +78,13 @@ export function toast(text: string, tone: "ok" | "bad" = "ok") {
   set({ toast: { text, tone } });
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => set({ toast: null }), 3200);
+}
+
+/** Results about money or a basket are small; lists and menus deserve the room. */
+export function compactByDefault(view: View | null, hints: Hints): boolean {
+  if (hints.view === "COMPACT") return true;
+  if (hints.view === "FULL") return false;
+  return view?.screen === "basket";
 }
 
 /** Moves to a screen the user chose, remembering where they were. */
@@ -204,8 +217,10 @@ export async function payNow(q: Quote): Promise<PayLike | null> {
       toast(preview.error ?? "Couldn’t start paying.", "bad");
       return preview;
     }
-    // The tap makes this card the round's receipt, even if a newer card lands before the payment answers.
+    // The tap makes this card the round's receipt, even if a newer card lands before the payment answers, and tells
+    // the server at once, so it isn't handed the next round meanwhile.
     set({ receipt: q.id });
+    checkIn();
     const { pay } = await gql<{ pay: PayLike }>(Q.PAY_CONFIRM, { id: q.id, token: preview.confirmationToken });
     if (pay.question) {
       undo();
@@ -256,22 +271,27 @@ function watched(): string | null {
  * and where it won't, the card is drawn at no height. */
 export function fold() {
   if (state.gone) return;
+  void checkOut();
   set({ gone: true, view: null, toast: null });
   void app.requestTeardown().catch(() => {});
 }
 
-/** Each of the model's results that shows something puts up a card of its own, so a round that takes a few calls
- * (add, quote, pay, follow the order) would leave a stack of them. The newest one stands; an older one folds away,
- * unless it's the receipt of a round no newer card is about. Run whenever any of that changes, and before a result
- * is first drawn, so a card that's already been overtaken never shows. */
+/** Hosts give each of the model's calls a frame of its own. A card on screen checks in, and the server hands it
+ * the model's next result, which it shows in place (the pub list becomes the menu, then the basket, the quote, the
+ * order) while that call's own frame draws nothing. Without one on screen, the call's own card shows it, and an
+ * older one folds away, unless it's the receipt of a round no newer card is about. Run whenever any of that
+ * changes, and before a result is first drawn, so a card that's already been overtaken never shows. */
 export function decide() {
-  const { seq, gone, latest, quoteStatus, receipt } = state;
+  const { seq, adopted, gone, latest, quoteStatus, receipt } = state;
+  // A card from another lifetime (a restart, a fresh start) shows nothing newer than whatever's come since.
+  const current = sameEpoch();
+  const mine = current ? (adopted ?? seq) : 0;
   // Not yet heard whether a newer card is up (a result replayed as the chat loads): hold rather than flash.
   if (!gone && seq != null && !latest) {
     if (!state.held) set({ held: true });
     return;
   }
-  if (gone || seq == null || !latest || latest.shown <= seq) {
+  if (gone || seq == null || mine == null || !latest || latest.shown <= mine || (current && latest.by === seq)) {
     if (state.held) set({ held: false });
     return;
   }
@@ -285,7 +305,7 @@ export function decide() {
     }
     // A receipt stays until a newer card is about its own round.
     if (receipt) {
-      if (latest.shownFor > seq) return fold();
+      if (latest.shownFor > mine) return fold();
       if (state.held) set({ held: false });
       return;
     }
@@ -299,19 +319,65 @@ export function decide() {
   fold();
 }
 
-function heard(basket: Basket & { shownFor: number }, quote: string) {
-  set({ latest: { shown: basket.shown, shownFor: basket.shownFor, quote } });
+type Heard = Basket & { shownFor: number; shownView: { view: View | null; ui: Hints | null } | null };
+
+/** Whether this card's numbers are from the ordering as it is now. */
+function sameEpoch(): boolean {
+  return state.epoch != null && state.latest?.epoch === state.epoch;
+}
+
+function heard(basket: Heard, quote: string) {
+  set({ latest: { shown: basket.shown, by: basket.shownBy, shownFor: basket.shownFor, quote, epoch: basket.epoch } });
+  const { seq, adopted, gone } = state;
+  const next = basket.shownView?.view;
+  // The model's newest result was handed to this card: show it here.
+  if (!gone && seq != null && sameEpoch() && basket.shownBy === seq && basket.shown > (adopted ?? seq) && next) {
+    const hints = basket.shownView?.ui ?? {};
+    const { view: current, history } = state;
+    set({
+      view: next,
+      hints,
+      compact: compactByDefault(next, hints),
+      history: current ? [...history, current].slice(-8) : history,
+      adopted: basket.shown,
+    });
+  }
   decide();
 }
 
 let lookNow: () => Promise<void> = async () => {};
 
-/** Whether this app is in the viewport. Many may be in a long conversation; only the ones in view keep watching,
- * so they don't hold the host's connections to the server open. */
+/** Tells the server this card is on screen and taking the model's next result (a receipt, only about its round). */
+export function checkIn() {
+  const { seq, epoch, gone, receipt } = state;
+  if (seq == null || !epoch || gone || !onScreen || !sameEpoch()) return;
+  gql(Q.CHECK, { card: seq, of: epoch, only: receipt }).catch(() => {});
+}
+
+/** Tells the server this card takes nothing more: it has left the screen, folded or is being torn down. */
+export function checkOut(): Promise<void> {
+  const { seq, epoch, gone } = state;
+  if (seq == null || !epoch || gone) return Promise.resolve();
+  return gql(Q.CHECK, { card: seq, of: epoch, away: true }).then(
+    () => {},
+    () => {},
+  );
+}
+
+/** Whether a real part of this app is in the viewport: a sliver at the edge doesn't count, since a result handed
+ * to it would go unseen. Many may be in a long conversation; only the ones in view keep watching, so they don't
+ * hold the host's connections to the server open, and only they take the model's results. */
 let onScreen = true;
-const seen = new IntersectionObserver((entries) => {
-  onScreen = entries.some((e) => e.isIntersecting);
-});
+const seen = new IntersectionObserver(
+  (entries) => {
+    const was = onScreen;
+    onScreen = entries.some(
+      (e) => e.isIntersecting && e.intersectionRect.height >= Math.min(150, e.boundingClientRect.height * 0.5),
+    );
+    if (was && !onScreen) void checkOut();
+  },
+  { threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] },
+);
 seen.observe(document.documentElement);
 
 /** Keeps the basket current while the app is on screen, whoever changes it, and notices when a newer card takes
@@ -321,7 +387,7 @@ export async function watchBasket(signal: AbortSignal) {
   const look = async () => {
     checked = Date.now();
     const q = watched() ?? "";
-    const { basket } = await gql<{ basket: Basket & { shownFor: number } }>(Q.BASKET, { q });
+    const { basket } = await gql<{ basket: Heard }>(Q.BASKET, { q });
     newBasket(basket);
     heard(basket, q);
   };
@@ -331,7 +397,7 @@ export async function watchBasket(signal: AbortSignal) {
   } catch {
     // Couldn't ask: show the card rather than hold it hidden. The loop asks again.
     if (!state.latest) {
-      set({ latest: { shown: state.seq ?? 0, shownFor: 0, quote: "" } });
+      set({ latest: { shown: state.seq ?? 0, by: state.seq ?? 0, shownFor: 0, quote: "", epoch: state.epoch } });
       decide();
     }
   }
@@ -346,9 +412,15 @@ export async function watchBasket(signal: AbortSignal) {
     const had = state.basket?.version ?? 0;
     const shown = state.latest?.shown ?? state.seq ?? 0;
     const q = watched() ?? "";
+    // On screen, this card takes the model's next result; a receipt, only one about its own round.
+    const card = sameEpoch() ? state.seq : null;
+    const of = card != null ? state.epoch : null;
+    const only = state.receipt;
     try {
-      const { basket } = await gql<{ basket: Basket & { shownFor: number } }>(Q.BASKET_WAIT, { v: had, shown, q });
+      const { basket } = await gql<{ basket: Heard }>(Q.BASKET_WAIT, { v: had, shown, q, card, of, only });
       checked = Date.now();
+      // Left the screen while it waited: its check-in and the check-out may have crossed, so check out again.
+      if (card != null && !onScreen) void checkOut();
       heard(basket, q);
       // A version behind ours means the server started afresh (a new release, a lost session): take its word.
       if (basket.version < had) set({ basket });

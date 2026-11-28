@@ -1321,6 +1321,25 @@ impl Basket {
         ctx.data_opt::<Arc<crate::session::Session>>()
             .map_or(0, |s| s.shown().seq)
     }
+    /// For the app: which lifetime of this ordering the card numbers are from. Not for the model.
+    async fn epoch(&self, ctx: &Context<'_>) -> Option<ID> {
+        ctx.data_opt::<Arc<crate::session::Session>>()
+            .map(|s| ID(s.id.clone()))
+    }
+    /// For the app: the card showing the newest result. Not for the model.
+    async fn shown_by(&self, ctx: &Context<'_>) -> u64 {
+        ctx.data_opt::<Arc<crate::session::Session>>()
+            .map_or(0, |s| s.shown().by)
+    }
+    /// For the app: the newest result's screen. Not for the model.
+    async fn shown_view(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Option<async_graphql::Json<serde_json::Value>> {
+        ctx.data_opt::<Arc<crate::session::Session>>()
+            .and_then(|s| s.shown().view)
+            .map(async_graphql::Json)
+    }
     /// For the app: the newest card about this quote, 0 for none. Not for the model.
     async fn shown_for(&self, ctx: &Context<'_>, quote: ID) -> u64 {
         ctx.data_opt::<Arc<crate::session::Session>>()

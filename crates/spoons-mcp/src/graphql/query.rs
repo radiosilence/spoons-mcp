@@ -115,6 +115,7 @@ impl QueryRoot {
     }
 
     /// This conversation's basket. Free.
+    #[allow(clippy::too_many_arguments)]
     async fn basket(
         &self,
         ctx: &Context<'_>,
@@ -127,8 +128,33 @@ impl QueryRoot {
         #[graphql(desc = "For the app: also answer when `shown` passes this.")] shown_from: Option<
             u64,
         >,
+        #[graphql(
+            desc = "For the app: the card asking, on screen and taking results as they come."
+        )]
+        card: Option<u64>,
+        #[graphql(desc = "For the app: with `card`, take only results about this quote.")]
+        card_quote: Option<ID>,
+        #[graphql(
+            desc = "For the app: with `card`, the `epoch` its number is from; any other is ignored."
+        )]
+        card_of: Option<ID>,
+        #[graphql(
+            default,
+            desc = "For the app: with `card`, it has left the screen and takes nothing more."
+        )]
+        away: bool,
     ) -> Basket {
         let session = ctx.data_unchecked::<Arc<Session>>();
+        // A card's number only means something in the lifetime it's from: after a restart or a fresh start, a
+        // number from before could be anyone's.
+        let card = card.filter(|_| card_of.as_ref().is_some_and(|of| of.as_str() == session.id));
+        if let Some(card) = card {
+            if away {
+                session.check_out(card);
+            } else {
+                session.check_in(card, card_quote.map(|q| q.0));
+            }
+        }
         if let Some(from) = changed_from {
             let mut watch = session.watch();
             let mut shown = session.watch_shown();

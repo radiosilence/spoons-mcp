@@ -35,15 +35,22 @@ export const MENU = `query($ref: Int!, $table: Int, $kinds: [Kind!]) { pub(ref: 
 export const MENU_KINDS = `query($ref: Int!, $table: Int, $kinds: [Kind!]) { pub(ref: $ref) {
   menu(table: $table) { sections(kinds: $kinds) { kind label count products { ${PRODUCT} } } } } }`;
 
-export const BASKET_FIELDS = `version shown table count ready summary menuTotal ${MONEY} pub { ref name }
+export const BASKET_FIELDS = `version shown shownBy epoch table count ready summary menuTotal ${MONEY} pub { ref name }
   lines { id productId name portion quantity options includedWith kind colour { hex label } unitPrice ${MONEY} lineTotal ${MONEY} note }`;
 
 /** `$q` is the quote this card shows ("" for none): `shownFor` is the newest card about it, so a receipt can tell
  * whether a later card is about its own round. */
-export const BASKET = `query($q: ID!) { basket { ${BASKET_FIELDS} shownFor(quote: $q) } }`;
+export const BASKET = `query($q: ID!) { basket { ${BASKET_FIELDS} shownFor(quote: $q) shownView } }`;
 
-export const BASKET_WAIT = `query($v: Int!, $shown: Int, $q: ID!) {
-  basket(changedFrom: $v, shownFrom: $shown, waitSecs: 8) { ${BASKET_FIELDS} shownFor(quote: $q) } }`;
+/** Checks this card in at once (a receipt's change), or out (`$away`: off screen, folded, torn down). */
+export const CHECK = `query($card: Int!, $of: ID!, $only: ID, $away: Boolean! = false) {
+  basket(card: $card, cardOf: $of, cardQuote: $only, away: $away) { version } }`;
+
+/** `$card` checks this card in as on screen, to take the model's next result over (with `$only`, a receipt's, only
+ * one about its own round). */
+export const BASKET_WAIT = `query($v: Int!, $shown: Int, $q: ID!, $card: Int, $of: ID, $only: ID) {
+  basket(changedFrom: $v, shownFrom: $shown, waitSecs: 8, card: $card, cardOf: $of, cardQuote: $only) {
+    ${BASKET_FIELDS} shownFor(quote: $q) shownView } }`;
 
 const QUOTE_FIELDS = `id pubRef pubName table total ${MONEY} menuTotal ${MONEY} savings ${MONEY} differsFromMenu
   status summary lines { productId name portion quantity description deal tillPrice ${MONEY} menuPrice ${MONEY} }`;

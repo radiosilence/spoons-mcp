@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useEffect } from "preact/hooks";
 import { app, applyHost, setSession } from "./bridge";
-import { back, decide, fold, get, set, useStore, watchBasket } from "./store";
+import { back, checkOut, compactByDefault, decide, fold, get, set, useStore, watchBasket } from "./store";
 import "./styles.css";
 import type { Hints, View } from "./types";
 import { Icon } from "./ui";
@@ -14,15 +14,9 @@ interface Structured {
   view?: View | null;
   ui?: Hints | null;
   session?: string;
-  /** This card's place among the cards the conversation's results have put up. */
+  /** This result's place among the ones that have put something on screen, and the card showing it. */
   shown?: number | null;
-}
-
-/** Results about money or a basket are small; lists and menus deserve the room. */
-function compactByDefault(view: View | null, hints: Hints): boolean {
-  if (hints.view === "COMPACT") return true;
-  if (hints.view === "FULL") return false;
-  return view?.screen === "basket";
+  shownBy?: number | null;
 }
 
 // Handlers go on before connecting, so the first result isn't missed. Until it comes the card draws nothing: most
@@ -36,7 +30,10 @@ app.ontoolresult = (result) => {
   // A card already folded stays folded, whatever a host that kept it sends later.
   if (get().gone) return;
   if (!view) return fold();
-  set({ view, hints, compact: compactByDefault(view, hints), history: [], seq: s.shown ?? null });
+  // A card already on screen took this result over: this frame draws nothing.
+  if (s.shown != null && s.shownBy != null && s.shownBy !== s.shown) return fold();
+  const seq = s.shown ?? null;
+  set({ view, hints, compact: compactByDefault(view, hints), history: [], seq, adopted: seq, epoch: s.session ?? null });
   // A result that arrives after a newer card went up folds (or holds) before it's ever drawn.
   decide();
 };
@@ -53,6 +50,8 @@ function Root() {
       void watchBasket(stop.signal);
     }, console.error);
     app.onteardown = async () => {
+      // Give the check-out a moment to go before the frame does.
+      await Promise.race([checkOut(), new Promise((r) => setTimeout(r, 500))]);
       stop.abort();
       return {};
     };
@@ -96,7 +95,7 @@ function Root() {
           )}
         </div>
       )}
-      <div class="screen" key={view.screen}>
+      <div class="screen" key={"quoteId" in view && view.quoteId ? `${view.screen}:${view.quoteId}` : view.screen}>
         {screen}
       </div>
       {toast && (
