@@ -41,9 +41,9 @@ being the cheapest tenth and F the dearest twentieth; pubs charging the same sha
 
 ## MCP server
 
-`spoons mcp` serves a GraphQL API over MCP. `spoons` runs a query or mutation, with variables as a JSON string, and
-its description carries the whole SDL ([`crates/spoons-mcp/schema.graphql`](crates/spoons-mcp/schema.graphql)),
-about 7k tokens, so there's no call to fetch it. `spoons_app` shows the app (below). For Claude Code:
+`spoons mcp` serves a GraphQL API over MCP, in the house style of its sibling servers: `spoons_schema` returns the
+SDL ([`crates/spoons-mcp/schema.graphql`](crates/spoons-mcp/schema.graphql)), and `spoons` runs a query or mutation,
+with variables as a JSON string. A third tool, `spoons_app`, shows the app (below). For Claude Code:
 
 ```console
 $ claude mcp add spoons --env SPOONS_EMAIL=you@example.com -- spoons mcp

@@ -1,6 +1,7 @@
-//! MCP: two tools. `spoons` is GraphQL, for everything read or done, with the schema in its description (about
-//! 7k tokens, less than a call to fetch it). `spoons_app` shows the Wetherspoon's app in hosts that show MCP apps;
-//! only it is linked to the app, so the work in between draws no frames. Ordering is kept per person (see
+//! MCP: three tools. `spoons_schema` gives the schema, kept behind a call so a session that never mentions the pub
+//! pays almost nothing for it. `spoons` is GraphQL, for everything read or done. `spoons_app` shows the
+//! Wetherspoon's app in hosts that show MCP apps; only it is linked to the app, since hosts draw a frame for every
+//! call to a linked tool, so the work in between draws none. Ordering is kept per person (see
 //! [`crate::session`]); the service underneath (menus, the pub list, quotes on disk) is shared.
 
 use std::path::PathBuf;
@@ -38,7 +39,8 @@ const CARD_HEADERS: [&str; 4] = [
 ];
 
 pub const INSTRUCTIONS: &str = "Wetherspoon's order-and-pay, as a GraphQL API: find a pub, read its menu and order \
-food and drink to a table, through `spoons`, whose description has the schema. Variables go as a JSON string.\n\n\
+food and drink to a table. Read the schema once with `spoons_schema`, then query and mutate with `spoons`. Variables \
+go as a JSON string.\n\n\
 Ordering: find the pub (`pubs(query:)`, or `pubs(near:)` nearest first), read what's on \
 (`pub(ref:) { menu(table:) { sections { label products { id name abv portions { name price { formatted } } } } } }`; \
 `guestAles` for the guest casks, which are named \"Brewery - Beer\" and have no \"ale\" in the name; \
@@ -439,9 +441,27 @@ pub fn caller_from_headers(headers: &http::HeaderMap) -> Caller {
 #[tool_router]
 impl Spoons {
     #[tool(
+        name = "spoons_schema",
+        title = "Wetherspoon's schema",
+        description = "The Wetherspoon's ordering API's GraphQL schema. Call once before the first `spoons` query.",
+        annotations(read_only_hint = true)
+    )]
+    async fn spoons_schema(&self) -> ToolResult {
+        Ok(CallToolResult::success(vec![ContentBlock::text(
+            graphql::sdl(),
+        )]))
+    }
+
+    #[tool(
         name = "spoons",
         title = "Wetherspoon's",
-        description = SPOONS_DESCRIPTION,
+        description = "Run a GraphQL query or mutation against Wetherspoon's order-and-pay: find a pub, read its full \
+                       menu (real and guest ales, lager, cider, wine, spirits, alcohol-free, soft and hot drinks, \
+                       food) with prices for a table, keep a basket, price it at the till, and pay, cancel or track \
+                       an order. To pay, on the user's yes, call `pay` PREVIEW then CONFIRM: the server enters \
+                       the saved card itself, so you never handle card details. The pub and table stick once \
+                       given. It draws nothing: to show the user the app, call `spoons_app`. Get the schema from \
+                       `spoons_schema` first. Variables are a JSON string.",
         // Not marked destructive: most calls read the menu or change the conversation's own basket, and hosts
         // ask the user before every call to a destructive tool. What does reach the pub (pay, cancelOrder,
         // sendDuplicate) is PREVIEW then CONFIRM with a token, on the user's say-so in the chat.
@@ -475,17 +495,6 @@ impl Spoons {
         Ok(self.run_app(&self.caller(&ctx), &req))
     }
 }
-
-/// The `spoons` tool's description, with the whole schema: about 7k tokens, cheaper than a call to fetch it.
-const SPOONS_DESCRIPTION: &str = concat!(
-    "Run a GraphQL query or mutation against Wetherspoon's order-and-pay: find a pub, read its full menu (real and \
-     guest ales, lager, cider, wine, spirits, alcohol-free, soft and hot drinks, food) with prices for a table, keep \
-     a basket, price it at the till, and pay, cancel or track an order. To pay, on the user's yes, call `pay` \
-     PREVIEW then CONFIRM: the server enters the saved card itself, so you never handle card details. The pub and \
-     table stick once given. Variables are a JSON string. Fields marked \"For the app\" are the Wetherspoon's \
-     app's; leave them be. The schema:\n\n",
-    include_str!("../schema.graphql"),
-);
 
 #[tool_handler]
 impl ServerHandler for Spoons {
