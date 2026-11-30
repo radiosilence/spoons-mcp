@@ -29,6 +29,7 @@ tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 regex.workspace = true
 jiff = { version = "1.0.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
+mimalloc = "0.1.52"
 
 [dev-dependencies]
 wiremock = "0.6"
