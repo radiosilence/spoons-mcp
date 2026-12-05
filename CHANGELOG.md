@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.3
+
+### Security
+
+- **TLS prefers post-quantum key exchange.** rustls moves to 0.23.48, which always offers the hybrid X25519MLKEM768 group first, so a TLS session with a server that supports it cannot be decrypted later by a quantum computer.
+
+### Internal
+
+- **Cargo dependencies updated.** `cargo update` moves 63 crate(s) to their newest releases: `allocator-api2`, `anstream`, `anstyle`, `anstyle-parse`, `anstyle-query`, `anstyle-wincon`, `async-compression`, `bumpalo`, `bytes`, `cc`, `clap`, `clap_builder`, `clap_lex`, `colorchoice`, `compression-codecs`, `crc32fast`, `errno`, `find-msvc-tools`, `futures-lite`, `h2`, `hashbrown`, `http`, `hyper`, `ipnet`, `itoa`, `jiff`, `jiff-core`, `jiff-static`, `litrs`, `mime`, `mio`, `pest`, `pest_derive`, `pest_generator`, `pest_meta`, `pin-project-lite`, `polling`, `rand`, `rand_pcg`, `rmcp`, `rmcp-macros`, `rustc-hash`, `rustls`, `rustls-pki-types`, `rustls-webpki`, `sha2`, `smallvec`, `toml_edit`, `toml_parser`, `walkdir`, `webpki-root-certs`, `windows-link`, `windows-sys`, `zeroize`, `zlib-rs`.
+
 ## 0.6.2
 
 ### Changed
