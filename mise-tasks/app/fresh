@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Fail when the committed app isn't what its sources build, or they don't typecheck"
+set -euo pipefail
+cd crates/spoons-mcp/app
+aube install --frozen-lockfile
+aube run check
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+npx vite build --logLevel error --outDir "$out"
+cmp -s "$out/app.html" ../assets/app.html || { echo 'assets/app.html is stale: run `mise run app`'; exit 1; }
+echo "app.html: $(gzip -9c ../assets/app.html | wc -c) bytes gzipped"
