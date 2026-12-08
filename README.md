@@ -103,7 +103,7 @@ the chat. It never sends a CONFIRM: paying stays in the conversation.
 
 The app is Preact and the official `@modelcontextprotocol/ext-apps` SDK in `crates/spoons-mcp/app`, built by Vite into
 one inlined file, `crates/spoons-mcp/assets/app.html`, which the binary embeds. That file is committed, so building
-the server needs no Node; `just app` rebuilds it, and CI fails a change where it's stale. `just app-e2e` drives it in
+the server needs no Node; `mise run app` rebuilds it, and CI fails a change where it's stale. `mise run app:e2e` drives it in
 the ext-apps reference host against fixtures, with screenshots, never reaching the live API. `SPOONS_APP_HTML` makes
 the server read the page from a file on every request, for working on it.
 

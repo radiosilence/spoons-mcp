@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Drive the app in the ext-apps reference host against fixtures, with screenshots into app/e2e/out"
+#
+# Drive the app in the ext-apps reference host against fixtures, with screenshots into app/e2e/out. Needs the host
+# built from modelcontextprotocol/ext-apps (examples/basic-host) at HOST_DIR or app/e2e/host, and Playwright.
+set -euo pipefail
+cargo build
+(cd crates/spoons-mcp/app && node e2e/run.mjs)

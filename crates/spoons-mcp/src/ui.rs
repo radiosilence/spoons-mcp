@@ -7,7 +7,7 @@
 //! the app needn't guess from whatever fields the model happened to select. The app reads what it shows through the
 //! same `spoons` tool, with the same GraphQL, and changes things the same way: there is no private path.
 //!
-//! The page is built from `crates/spoons-mcp/app` by `just app` into `assets/app.html`, one self-contained file
+//! The page is built from `crates/spoons-mcp/app` by `mise run app` into `assets/app.html`, one self-contained file
 //! with no network access: its CSP below allows nothing beyond itself.
 
 use async_graphql::parser::types::{

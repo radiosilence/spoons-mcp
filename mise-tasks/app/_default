@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Build the MCP App (crates/spoons-mcp/app) into assets/app.html, the one file the server embeds"
+#
+# Build the MCP App (crates/spoons-mcp/app) into assets/app.html, the one file the server embeds. It's committed, so
+# a Rust build needs no Node; CI fails a change where it's stale.
+set -euo pipefail
+(cd crates/spoons-mcp/app && aube install --frozen-lockfile && aube run check && aube run build)
