@@ -128,25 +128,29 @@ jobs:
               ;;
           esac
           touches() { printf '%s\n' "$files" | grep -E "$1" | grep -vE '\.md$' > /dev/null; }
+          # A workflow change counts for every job on main, and on a pull request
+          # only for the workflow lint: a full run for every CI edit buys nothing
+          # main's own run does not catch.
+          github='|^\.github/'; [ "${{ github.event_name }}" != pull_request ] || github=
           if [ "$EVENT" != "workflow_dispatch" ] && [ "$release" = false ] && [ -n "$base" ] && files=$(git diff --name-only "$base" HEAD); then
             echo "changes since $(git rev-parse --short "$base"):"
             printf '%s\n' "$files" | sed 's/^/  /'
             # Anything cargo compiles or that decides how. The mise-tasks/ and
             # mise.toml reach no job: each installs its toolchain itself and
             # runs cargo directly.
-            touches '^crates/|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain|^\.?(rustfmt|clippy)\.toml$|^\.github/' || rust=false
+            touches '^crates/|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain|^\.?(rustfmt|clippy)\.toml$'"$github" || rust=false
             # The MCP App's sources and the built page the server embeds, which must match them.
-            touches '^crates/spoons-mcp/(app|assets)/|^mise-tasks/|^mise\.toml$|^\.github/' || app=false
+            touches '^crates/spoons-mcp/(app|assets)/|^mise-tasks/|^mise\.toml$'"$github" || app=false
             if [ "$EVENT" = "pull_request" ]; then
               # A new advisory can land on any day; main audits every push.
-              touches '^Cargo\.lock$|Cargo\.toml$|^\.cargo/|^\.github/' || deps=false
+              touches '^Cargo\.lock$|Cargo\.toml$|^\.cargo/'"$github" || deps=false
             fi
             # The release binaries. The Rust jobs already check the code, so
             # these build outside a release only when the lockfile or the
             # recipe changed, since the musl build compiles C dependencies
             # (aws-lc-sys) the tests' glibc build does not. The image is built
             # from those binaries, so its Dockerfile belongs here too.
-            touches '^Cargo\.lock$|^Dockerfile$|^\.github/' || build=false
+            touches '^Cargo\.lock$|^Dockerfile$'"$github" || build=false
           fi
           {
             echo "rust=$rust"
