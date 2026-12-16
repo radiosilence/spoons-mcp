@@ -98,7 +98,7 @@ jobs:
           fi
           # Whether this run releases, the one answer every release job reads.
           # A pull request: a release PR (branch `release-v*`, or a version
-          # change), which runs everything. A push: it changes the version
+          # change), which runs every check. A push: it changes the version
           # against its parent (not the diff's base, or a push landing while a
           # release run is still going would release it again) and that
           # version is not out yet. A manual run: whatever version is not out
@@ -145,12 +145,17 @@ jobs:
               # A new advisory can land on any day; main audits every push.
               touches '^Cargo\.lock$|Cargo\.toml$|^\.cargo/'"$github" || deps=false
             fi
-            # The release binaries. The Rust jobs already check the code, so
-            # these build outside a release only when the lockfile or the
-            # recipe changed, since the musl build compiles C dependencies
-            # (aws-lc-sys) the tests' glibc build does not. The image is built
-            # from those binaries, so its Dockerfile belongs here too.
-            touches '^Cargo\.lock$|^Dockerfile$'"$github" || build=false
+            # The release binaries, and the image made from the Linux ones:
+            # built whenever the code or the recipe changed.
+            if [ "$rust" = false ]; then
+              touches '^Dockerfile$'"$github" || build=false
+            fi
+          fi
+          # A pull request is for review and main is where a change is tested:
+          # a pull request runs the checks on Linux and builds nothing. What
+          # breaks only in a build is found on main and fixed forward.
+          if [ "$EVENT" = "pull_request" ]; then
+            build=false
           fi
           {
             echo "rust=$rust"
@@ -362,9 +367,9 @@ jobs:
           path: spoons-macos-arm64.tar.gz
           retention-days: ${{ needs.changes.outputs.release == 'true' && 90 || 7 }}
 
-  # The Linux binaries above in the image, for both architectures. A pull
-  # request builds it to prove it builds. A release run on main also pushes
-  # it under the commit, which nothing deploys; CD moves the version tags and
+  # The Linux binaries above in the image, for both architectures. Main
+  # builds it to prove it builds, and a release run there also pushes it
+  # under the commit, which nothing deploys; CD moves the version tags and
   # `latest` onto it only once `Checks` has passed. The Dockerfile only copies
   # files, so there is no emulation and no layer cache.
   container:
