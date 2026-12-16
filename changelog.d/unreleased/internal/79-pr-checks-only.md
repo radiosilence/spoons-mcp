@@ -1,0 +1,1 @@
+- **Pull requests run the checks on Linux and build nothing.** A PR no longer builds the binaries or the image, and never takes a macOS runner. Main builds them whenever the code changes rather than only with the lockfile or the recipe, so a break shows before a release depends on it.
