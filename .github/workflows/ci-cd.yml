@@ -141,10 +141,8 @@ jobs:
             touches '^crates/|^Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain|^\.?(rustfmt|clippy)\.toml$'"$github" || rust=false
             # The MCP App's sources and the built page the server embeds, which must match them.
             touches '^crates/spoons-mcp/(app|assets)/|^mise-tasks/|^mise\.toml$'"$github" || app=false
-            if [ "$EVENT" = "pull_request" ]; then
-              # A new advisory can land on any day; main audits every push.
-              touches '^Cargo\.lock$|Cargo\.toml$|^\.cargo/'"$github" || deps=false
-            fi
+            # A pull request runs no audit: an advisory can land on any day, so main
+            # audits every push, and a release waits for it.
             # The release binaries, and the image made from the Linux ones:
             # built whenever the code or the recipe changed.
             if [ "$rust" = false ]; then
@@ -237,7 +235,7 @@ jobs:
     name: Security Audit
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.deps == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.deps == 'true'
     timeout-minutes: 15
     # Blocking. Advisories present in the lockfile that cannot yet be fixed
     # go in .cargo/audit.toml, so this fails only on anything new.
